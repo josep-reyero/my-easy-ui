@@ -21,6 +21,12 @@ file, and the store re-reads it whenever it changes on disk, so
 ``easy-ui set-password`` signs out a running server's browsers at once.
 "Last used" is written at most once a minute per session, to keep disk writes low.
 
+The sessions can be listed and removed one by one, for the "Signed in on" list of the sign-in
+settings and the ``easy-ui sessions`` command. A listed session is named by its ``id``: the
+first 16 hex characters of the stored hash, which names a session but cannot be used as one.
+Its ``device`` is one of the fixed labels below, chosen by the server from how the session was
+made, never text taken from a request, so the list cannot be made to show a misleading name.
+
 Public API
 ----------
 ``IDLE_SECONDS``, ``ABSOLUTE_SECONDS``, ``MAX_SESSIONS``, ``TOUCH_EVERY``
@@ -35,7 +41,13 @@ Public API
     ``create(device=None, how=None) -> (secret, Session)``, ``get(secret) -> Session | None``
     (also refreshes "last used"), ``delete(secret) -> bool``, ``clear() -> int``,
     ``clear_others(keep_key) -> int`` (ends every session but the one with that stored hash),
-    ``count() -> int``, ``max_age() -> int`` (cookie lifetime in seconds).
+    ``count() -> int``, ``max_age() -> int`` (cookie lifetime in seconds),
+    ``list() -> list[dict]`` (the live sessions, most recently used first:
+    ``{"id", "how", "device", "created", "seen"}``), ``delete_id(id) -> bool``.
+``session_id(key) -> str``              the listed id of a stored hash (its first 16 hex characters).
+``device_label(device, how) -> str``    the fixed label shown for a session.
+``DEVICE_BROWSER``, ``DEVICE_APP``, ``DEVICE_PREVIEW``, ``DEVICE_LABELS``  the labels.
+``HOW_VALUES``                          the ways a session can be made.
 """
 
 from __future__ import annotations
@@ -45,6 +57,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import secrets
 import tempfile
 import threading
@@ -61,6 +74,32 @@ TOUCH_EVERY = 60
 SESSIONS_FILE = "sessions.json"
 LOCK_FILE = ".lock"
 _SECRET_MAX = 200
+ID_LENGTH = 16
+_ID = re.compile(r"[0-9a-f]{%d}" % ID_LENGTH)
+
+# The labels a session can be shown with. Fixed here, in the server: never text from a request.
+DEVICE_BROWSER = "Browser"
+DEVICE_APP = "iPhone app"
+DEVICE_PREVIEW = "Preview on this computer"
+DEVICE_LABELS = frozenset({DEVICE_BROWSER, DEVICE_APP, DEVICE_PREVIEW})
+HOW_VALUES = ("password", "passkey", "recovery", "preview", "app")
+
+
+def session_id(key: str) -> str:
+    """The id a stored hash is listed under: its first 16 hex characters (names a session, cannot be one)."""
+    return key[:ID_LENGTH]
+
+
+def device_label(device: Any, how: Any) -> str:
+    """The label shown for a session: a stored label when it is one of the fixed ones, otherwise the label that
+    matches how the session was made. Anything else stored (a browser's device-token prefix) is never shown."""
+    if isinstance(device, str) and device in DEVICE_LABELS:
+        return device
+    if how == "app":
+        return DEVICE_APP
+    if how == "preview":
+        return DEVICE_PREVIEW
+    return DEVICE_BROWSER
 
 
 def new_secret() -> str:
@@ -140,6 +179,11 @@ class Session:
     seen: float
     device: str | None = None
     how: str | None = None
+
+    @property
+    def id(self) -> str:
+        """The id this session is listed under (see ``SessionStore.list``)."""
+        return session_id(self.key)
 
 
 class SessionStore:
@@ -273,3 +317,39 @@ class SessionStore:
     def count(self) -> int:
         now = self.clock()
         return sum(1 for v in self._load().values() if self._alive(v, now))
+
+    def list(self) -> list[dict[str, Any]]:
+        """The live sessions, most recently used first: ``{"id", "how", "device", "created", "seen"}``.
+
+        ``id`` is the first 16 hex characters of the stored hash (``delete_id`` takes it); ``how`` is one of
+        ``HOW_VALUES`` or None; ``device`` is a fixed label (``device_label``); times are whole seconds."""
+        now = self.clock()
+        out = []
+        for key, rec in self._load().items():
+            if not self._alive(rec, now):
+                continue
+            how = rec.get("how") if rec.get("how") in HOW_VALUES else None
+            out.append({
+                "id": session_id(key),
+                "how": how,
+                "device": device_label(rec.get("device"), how),
+                "created": int(float(rec["created"])),
+                "seen": int(float(rec["seen"])),
+            })
+        out.sort(key=lambda r: (r["seen"], r["created"], r["id"]), reverse=True)
+        return out
+
+    def delete_id(self, sid: Any) -> bool:
+        """End the session listed under ``sid`` (16 lowercase hex characters); False when there is none.
+
+        Two stored hashes sharing their first 64 bits is not expected; should it happen, both end (removing
+        signs out, it never lets anyone in)."""
+        if not isinstance(sid, str) or not _ID.fullmatch(sid):
+            return False
+        with locked(self.lock_path):
+            current = dict(self._load())
+            kept = {k: v for k, v in current.items() if session_id(k) != sid}
+            if len(kept) == len(current):
+                return False
+            self._save(kept)
+        return True

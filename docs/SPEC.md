@@ -793,3 +793,51 @@ queries ran with that id as NULL.
 Binary values and non-finite numbers come back as `null`. A query that fails gives
 `{"error": {"code", "message", "hint"}}` in its own slot. Each query may run for 2 seconds, and
 all the queries of one request share 4 seconds, so one slow page cannot hold up the others.
+
+## Signed-in browsers and apps
+
+Every browser and app signed in to a project's dashboards is a session in the sign-in folder.
+The owner sees them in the page's Sign-in settings under "Signed in on" and removes one there.
+`easy-ui sessions` is the same list from the command line, for an agent or for an owner who
+cannot sign in; on a server it runs as the account that runs the dashboards (the owner of the
+sign-in folder), like `easy-ui passkeys`:
+
+```sh
+easy-ui sessions [--json]                 # {"sessions": [{"id", "how", "device", "created", "seen"}]}
+easy-ui sessions remove ID [--json]       # {"removed": true, "id": ID}; exit 3 when no session has that id
+easy-ui sessions remove --all [--json]    # {"removed": N}: every browser and app must sign in again
+```
+
+```json
+{"sessions": [
+  {"id": "3f9a0c1d2b4e5f60", "how": "passkey", "device": "Browser", "created": 1796112000, "seen": 1796198400},
+  {"id": "a1b2c3d4e5f60718", "how": "password", "device": "Browser", "created": 1795939200, "seen": 1795942800}
+]}
+```
+
+- `id`: the first 16 hex characters of the session's stored hash. It names a session and cannot
+  be used to sign in.
+- `how`: `passkey`, `password`, `recovery` (a recovery code), `preview` (a preview link), `app`
+  (the iPhone app), or `null`.
+- `device`: a label the server chooses from how the session was made, never text from a request:
+  `Browser`, `iPhone app` or `Preview on this computer`.
+- `created`, `seen`: when it signed in and when it was last used, in whole seconds since 1970
+  (UTC). "Last used" is written at most once a minute.
+
+The list holds the live sessions only, most recently used first. A session ends after 7 days
+without use or 30 days in any case, and at most 50 are kept. An unknown id answers
+`{"error": {"code": "unknown_session", "message", "hint"}}` with exit code 3; giving both an id
+and `--all`, or neither, is a usage error (exit code 2). `easy-ui set-password` also signs out
+every browser and app.
+
+The page uses two endpoints, both for a signed-in browser:
+
+- `GET /api/signin` (the sign-in settings) has `"sessions"`: the same list, each with
+  `"current": true` for the browser asking.
+- `POST /api/sessions/remove` with `{"id": "...", "confirm": ...}` signs one out. Like the other
+  sign-in changes, it needs a sign-in within the last 10 minutes (`sign_in_again` otherwise) and,
+  when this browser signed in with the password or a recovery code and a passkey is saved,
+  `confirm`: a fresh assertion from one of the saved passkeys. It answers
+  `{"removed": ID, "signed_in": true}` with the settings, or `"signed_in": false` (and clears the
+  cookie) when the browser removed its own session; an id that is not listed answers 404
+  `unknown_session`.

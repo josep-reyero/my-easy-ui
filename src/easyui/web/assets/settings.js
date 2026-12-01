@@ -1,10 +1,12 @@
 // The sign-in settings page (#/sign-in): the passkeys that can sign in (add,
-// remove), whether the password can still be used, and the recovery codes.
+// remove), whether the password can still be used, the recovery codes, and
+// the devices signed in now ("Signed in on": remove one, such as a lost phone).
 // Changes are allowed only shortly after signing in; the server enforces that
 // and this page says so. When this page signed in with the password or a
 // recovery code and a passkey exists, adding a passkey, removing one,
 // switching the password and making new recovery codes are confirmed with a
-// saved passkey first (the server asks for it: confirm_needed). A passkey
+// saved passkey first (the server asks for it: confirm_needed); so is removing
+// a signed-in device. A passkey
 // added in that same sign-in cannot confirm it (confirm_possible is false
 // when no other passkey exists): the page then says to sign in with it.
 
@@ -17,6 +19,29 @@ function day(seconds) {
   if (typeof seconds !== "number") return null;
   const d = new Date(seconds * 1000);
   return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+}
+
+/** "today", "yesterday", "1 Dec", or "1 Dec 2025" in another year. */
+export function when(seconds, now = new Date()) {
+  if (typeof seconds !== "number") return null;
+  const d = new Date(seconds * 1000);
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  if (d.getTime() >= start) return "today";
+  if (d.getTime() >= start - 864e5) return "yesterday";
+  const date = `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+  return d.getFullYear() === now.getFullYear() ? date : `${date} ${d.getFullYear()}`;
+}
+
+const SIGNED_IN_WITH = { passkey: "with a passkey", password: "with the password", recovery: "with a recovery code" };
+
+/** One line of "Signed in on": {name, meta} for a session the server listed. */
+export function sessionLine(s, now = new Date()) {
+  const name = s.current ? (s.how === "app" ? "This app" : "This browser") : s.device || "Browser";
+  const meta = [];
+  if (SIGNED_IN_WITH[s.how]) meta.push(`signed in ${SIGNED_IN_WITH[s.how]}`);
+  if (when(s.created, now)) meta.push(`added ${when(s.created, now)}`);
+  if (!s.current && when(s.seen, now)) meta.push(`last used ${when(s.seen, now)}`);
+  return { name, meta: meta.join(" · ") };
 }
 
 function note(kind, text, hint) {
@@ -121,6 +146,15 @@ export class SignInSettings {
       : "Signing in with the password is off. Passkeys and recovery codes still sign in.");
   }
 
+  removeSession(s) {
+    this.confirming = null;
+    return this.act(async () => {
+      const out = await api.sessionRemove(s.id, await this.confirmation());
+      // The settings as the server has them now (the answer carries them; else ask).
+      return out && Array.isArray(out.sessions) ? out : api.signInSettings();
+    }, `Removed “${sessionLine(s).name}”. It is signed out and needs to sign in again to see your dashboards.`);
+  }
+
   makeCodes() {
     return this.act(async () => {
       const out = await api.recoveryCodes(await this.confirmation());
@@ -166,6 +200,7 @@ export class SignInSettings {
     if (this.codes) parts.push(this.codesPanel());
     if (this.offer && !d.passkeys.length && d.passkeys_here && passkeysSupported()) parts.push(this.offerPanel());
     parts.push(this.passkeysPanel(locked), this.passwordPanel(locked), this.recoveryPanel(locked));
+    if (Array.isArray(d.sessions)) parts.push(this.sessionsPanel(locked));
     fill(this.el, h("div", { class: "settings-stack" }, parts));
   }
 
@@ -274,6 +309,44 @@ export class SignInSettings {
         on: { click: () => this.makeCodes() },
       })),
       r.total ? h("p", { class: "settings-p is-quiet", text: "Making new codes replaces the old ones." }) : null,
+    ]);
+  }
+
+  sessionsPanel(locked) {
+    const now = new Date();
+    const items = this.data.sessions.map((s) => {
+      const line = sessionLine(s, now);
+      const key = `session:${s.id}`;
+      let actions = [];
+      if (!s.current && this.confirming === key) {
+        actions = [
+          h("span", { class: "confirm-text", text: "Sign it out?" }),
+          h("button", { class: "btn-danger", type: "button", text: "Remove", disabled: this.busy, on: { click: () => this.removeSession(s) } }),
+          h("button", { class: "btn-quiet", type: "button", text: "Keep", on: { click: () => { this.confirming = null; this.render(); } } }),
+        ];
+      } else if (!s.current) {
+        actions = [h("button", {
+          class: "btn-quiet",
+          type: "button",
+          text: "Remove",
+          disabled: locked || this.busy,
+          attrs: { "aria-label": `Remove ${line.name}, ${line.meta}` },
+          on: { click: () => { this.confirming = key; this.render(); } },
+        })];
+      }
+      return h("li", { class: "pk-item session-item" }, [
+        h("div", { class: "pk-text" }, [
+          h("span", { class: "pk-name", text: line.name }),
+          line.meta ? h("span", { class: "pk-meta", text: line.meta }) : null,
+        ]),
+        h("div", { class: "pk-actions" }, actions),
+      ]);
+    });
+    return h("section", { class: "panel settings-section" }, [
+      h("h2", { class: "settings-h", text: "Signed in on" }),
+      h("p", { class: "settings-p", text: "Every browser and app signed in to these dashboards now. Remove one you no longer use, or a lost phone: it is signed out at once." }),
+      items.length ? h("ul", { class: "pk-list" }, items) : null,
+      h("p", { class: "settings-p is-quiet", text: "To sign out this browser, use Sign out at the top." }),
     ]);
   }
 

@@ -122,7 +122,12 @@ under "or" as a quieter second choice, and "Use a recovery code" is a small link
 password is switched off, only the passkey and the recovery code remain. After the first
 password sign-in the page offers, once, to add a passkey. "Sign-in" in the header opens the
 settings: passkeys (name, when added, when last used, remove in two steps), the password switch,
-and recovery codes, shown once in a monospaced grid with Copy and "I have saved them". Changing
+and recovery codes, shown once in a monospaced grid with Copy and "I have saved them". Under
+them, "Signed in on" lists every browser and app signed in, one line each in the same form as
+the passkeys: its name ("This browser", "This app", "Browser", "iPhone app"), then how it signed
+in, when it was added and when it was last used ("signed in with a passkey · added 1 Dec · last
+used today"). Every line but this browser's has Remove, in two steps ("Sign it out?" with "Remove"
+and "Keep"); a quiet line says that Sign out at the top ends this browser's own sign-in. Changing
 any of these asks for a sign-in within the last ten minutes. When the page signed in with the
 password or a recovery code and a passkey is saved, every change, adding a passkey too, first asks
 the device for one of the saved passkeys; a passkey added since that sign-in cannot confirm it,
@@ -142,6 +147,24 @@ connect), and `easy-ui serve --socket PATH` makes it owner-only and refuses a fo
 accounts can write to. A proxy given the socket must set `X-Forwarded-Host` itself (or drop the
 browser's), as `tailscale serve` does. Whether the page is on https still comes only from the
 configured origin, never from `X-Forwarded-Proto`.
+
+**Home screen.** On a phone the dashboards go on the home screen as an app of their own. Its
+icon is easy-ui's mark, the three rising bars, in white on a full square of the project's accent
+(the published theme's accent when it has one); the phone rounds the corners itself, so the
+square has none, and the bars are plain rectangles with no smoothing. On an accent too light for
+white (under 3:1) the bars take the dark text colour. The icon Android crops to a circle keeps
+the bars inside its central safe zone. Under the icon is the project's title, cut at a word to
+twelve characters. Opened from there the page fills the screen: the bar around it takes the
+page's own colour, light or dark as the phone is set, and the top bar clears the status bar and
+the camera cut-out. Once, in Safari on an iPhone or iPad, after signing in and before the
+dashboards are on the home screen, a quiet note on a raised panel with an accent edge says "Put
+your dashboards on your Home Screen: tap Share, then Add to Home Screen." with a "Got it" button;
+it does not come back. When the page cannot reach the dashboards it says which of three things
+happened, each with Try again: "This phone is offline." ("Connect to Wi-Fi or mobile data, then
+try again."), "Your dashboards cannot be reached right now." (they are only on the private
+network: open the Tailscale app and check that it is connected), or "The dashboard server is
+not answering right now." (the network is up, the server machine is not). It also tries again by
+itself when the phone is back online or the app is opened again, so the owner rarely has to tap.
 
 **Shared copy.** A copy made by `easy-ui export` says "Shared copy · 16 Nov 2026" where Sign out
 would be. Its controls are shown as plain values ("From 1 Jan 2026 · Group by Week") with a note

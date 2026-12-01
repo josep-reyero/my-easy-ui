@@ -215,8 +215,9 @@ function apply() {
   s.setProperty("--eui-auto-accent-soft", current.accentSoft);
   current.series.forEach((c, i) => s.setProperty(`--eui-auto-chart-${i + 1}`, c));
   document.documentElement.dataset.theme = current.dark ? "dark" : "light";
-  const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute("content", current.paper);
+  // Every theme-color (the page has one per colour scheme), so the bar around the page and a home-screen app's
+  // status bar take the page's colour whichever one the device picks.
+  for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.setAttribute("content", current.paper);
   for (const fn of listeners) fn(current);
 }
 

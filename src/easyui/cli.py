@@ -6,6 +6,7 @@ modules, each imported inside ``try/except ImportError``; when a module cannot
 be loaded its commands still exist and explain that they are not available:
 
 - ``easyui.server``:  ``serve``, ``set-password``, ``check``
+- ``easyui.sessionscli``: ``sessions``
 - ``easyui.publish``: ``publish``, ``versions``, ``rollback``, ``preview``, ``units``
 - ``easyui.export``: ``export``
 - ``easyui.screenshot``: ``screenshot``
@@ -73,7 +74,7 @@ from easyui import __version__, appconfig, bundle, formats, paths, spec
 from easyui.appconfig import AppConfig
 from easyui.errors import EasyUIError, NotAvailable, NotFound, Refused, UsageError
 
-COMMAND_MODULES = ("easyui.server", "easyui.publish", "easyui.export", "easyui.screenshot")
+COMMAND_MODULES = ("easyui.server", "easyui.sessionscli", "easyui.publish", "easyui.export", "easyui.screenshot")
 PLANNED_COMMANDS: dict[str, dict[str, str]] = {
     "easyui.server": {
         "serve": "Run the dashboard server for this project.",
@@ -82,6 +83,9 @@ PLANNED_COMMANDS: dict[str, dict[str, str]] = {
         "passkeys": "List or remove the passkeys that can sign in.",
         "sign-in": "How signing in is set up; turn password sign-in on or off.",
         "recovery-codes": "Make new one-time recovery codes.",
+    },
+    "easyui.sessionscli": {
+        "sessions": "List the browsers and apps signed in, or sign them out.",
     },
     "easyui.publish": {
         "publish": "Publish the dashboards so the server shows them.",

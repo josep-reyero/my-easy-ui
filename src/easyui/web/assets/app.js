@@ -16,6 +16,7 @@ import { startRefresh } from "./refresh.js";
 import { SignInSettings } from "./settings.js";
 import { passkeysSupported } from "./passkey.js";
 import { loadLook, projectStylesheets, useLook, forgetLook, lookReady } from "./look.js";
+import { registerShell, maybeOfferInstall, whenBack } from "./pwa.js";
 
 const SLUG = /^[a-z0-9][a-z0-9-]{0,40}$/;
 const root = document.getElementById("app");
@@ -35,6 +36,7 @@ const state = {
   offerPasskey: false,
   exported: null, // {made, encrypted} in a static export (easy-ui export)
   previous: null, // {slug, hash}: the dashboard shown before this one (for a back link)
+  stopWaiting: null, // stops waiting for the network to come back (see tryAgain)
 };
 
 /** The dashboards the menu lists (a dashboard with menu: false is opened by links only). */
@@ -75,11 +77,28 @@ function message(title, hint, actions = []) {
   ]);
 }
 
+/**
+ * retry, made safe to call from the Try again button and, when nothing answered (code offline), by itself
+ * once the phone is back online or the app is opened again: whichever comes first, once.
+ */
+function tryAgain(err, retry) {
+  if (state.stopWaiting) state.stopWaiting();
+  state.stopWaiting = null;
+  const again = () => {
+    if (state.stopWaiting) state.stopWaiting();
+    state.stopWaiting = null;
+    retry();
+  };
+  if (err && err.code === "offline") state.stopWaiting = whenBack(again);
+  return again;
+}
+
 function fatal(err, retry) {
   useLook(false);
   const info = describe(err);
+  const again = tryAgain(err, retry);
   fill(root, h("main", { class: "standalone", id: "main" }, message(info.message, info.hint, [
-    h("button", { class: "btn-primary", type: "button", text: "Try again", on: { click: retry } }),
+    h("button", { class: "btn-primary", type: "button", text: "Try again", on: { click: again } }),
   ])));
 }
 
@@ -119,6 +138,8 @@ function buildShell() {
   });
   fill(root, skip, header, main);
   state.shell = { nav, main };
+  // Once, in Safari on an iPhone or iPad: how to put the dashboards on the Home Screen.
+  maybeOfferInstall(root, { before: main, exported: state.exported, preview: state.preview });
   watchNav();
   renderNav();
 }
@@ -277,6 +298,9 @@ function parseHash() {
 }
 
 function leaveView() {
+  // A page that waited to try again by itself is being left: it no longer waits.
+  if (state.stopWaiting) state.stopWaiting();
+  state.stopWaiting = null;
   if (state.view) state.view.destroy();
   state.view = null;
   state.slug = null;
@@ -345,8 +369,12 @@ async function route() {
     if (err && err.status === 404) showMissing();
     else {
       useLook(false);
+      const again = tryAgain(err, () => {
+        state.slug = null;
+        route();
+      });
       fill(main, message(describe(err).message, describe(err).hint, [
-        h("button", { class: "btn-primary", type: "button", text: "Try again", on: { click: () => { state.slug = null; route(); } } }),
+        h("button", { class: "btn-primary", type: "button", text: "Try again", on: { click: again } }),
       ]));
     }
     return;
@@ -513,6 +541,8 @@ async function boot() {
   state.ways = (session && session.sign_in) || null;
   state.exported = (session && session.export) || null;
   setAccent(state.app.accent);
+  // The offline shell: only on the live server over https (not a shared copy, a picture or a preview).
+  registerShell({ exported: state.exported, preview: state.preview });
   if (session && session.signed_in) startApp();
   else showSignIn();
 }

@@ -410,6 +410,37 @@ a {
   gap: 18px;
 }
 
+/* Opened from the Home Screen: the top bar clears the phone's status bar and camera cut-out (0 where the
+   system keeps its status bar above the page). */
+@media (display-mode: standalone) {
+  .top {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+}
+
+/* Once, in Safari on an iPhone or iPad: how to put the dashboards on the Home Screen. */
+.install-hint {
+  padding-left: var(--edge-left);
+  padding-right: var(--edge-right);
+}
+
+.install-hint-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-top: 12px;
+  padding: 12px 16px;
+  border-radius: var(--eui-radius-small);
+  background: var(--eui-surface);
+  border-left: 3px solid var(--eui-accent);
+}
+
+.install-hint-text {
+  flex: 1 1 16rem;
+  margin: 0;
+}
+
 /* The preview badge keeps easy-ui's own look whatever the theme says: fixed colours and font. */
 .preview-badge {
   flex: none;
@@ -2262,6 +2293,11 @@ input[type="date"].input {
   margin: 0;
 }
 
+/* "Signed in on": the same rows as the passkeys, without the key picture. */
+.session-item {
+  grid-template-columns: 1fr auto;
+}
+
 .confirm-text {
   font-size: var(--eui-size-s);
   font-weight: 600;
@@ -2308,6 +2344,10 @@ input[type="date"].input {
 
   .pk-actions {
     grid-column: 2;
+  }
+
+  .session-item .pk-actions {
+    grid-column: 1;
   }
 
   .top-end {

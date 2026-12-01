@@ -16,6 +16,8 @@ Commands registered here (see ``easyui.cli`` for the contract):
   ``--idle-minutes`` (default 10) without use; only signed-in requests other
   than ``/api/rev`` count as use, so an open tab that only polls for changes
   does not keep it running (systemd starts it again on the next visit).
+  ``--no-offline-shell`` switches off the offline copy of the page code that
+  home-screen apps keep (``/sw.js`` then removes itself from every phone).
   Started by hand it runs until stopped (default ``--idle-minutes 0``). Ctrl-C
   and SIGTERM stop it gracefully and it still prints its result (with
   ``--json``: ``{"stopped", "app", "listened_on"}``). Connections must send a
@@ -50,12 +52,19 @@ HTTP API (JSON; every route except session, login, logout, recovery, passkeys/op
 ``POST /api/passkeys/remove`` ``{id, confirm?}`` (recent sign-in); removing the last one turns the password
                               back on.
 ``GET /api/signin``           the sign-in settings: passkeys (id, name, created, last used), password
-                              on/off, recovery codes left, ``confirm_needed``, ``confirm_possible``.
+                              on/off, recovery codes left, ``confirm_needed``, ``confirm_possible``, and
+                              ``sessions``: the browsers and apps signed in, ``[{id, how, device, created, seen,
+                              current}]`` (``id`` names a session and cannot be used as one; ``device`` is a
+                              fixed label from the server, see ``easyui.sessions``).
 ``POST /api/signin/password`` ``{on, confirm?}`` (recent sign-in; off only while a passkey exists).
 ``POST /api/recovery-codes``  ``{confirm?}`` -> ten new one-time codes, shown once (recent sign-in).
+``POST /api/sessions/remove`` ``{id, confirm?}`` (recent sign-in) signs out one browser or app:
+                              ``{removed, signed_in: true, ...the sign-in settings}``, or for this browser's own
+                              session ``{removed, signed_in: false}`` with the cookie cleared. 404
+                              ``unknown_session``.
 Removing a passkey, switching password sign-in and making new recovery codes end every other
 session (the current one stays). When the current session was made with the password or a
-recovery code and a passkey exists, these and adding a passkey also need ``confirm``: a fresh
+recovery code and a passkey exists, these, removing a session and adding a passkey also need ``confirm``: a fresh
 answer to a ``confirm`` challenge by a saved passkey (``confirm_with_passkey`` otherwise). A
 passkey added in that same session cannot give it (``sign_in_with_new_passkey``;
 ``confirm_possible`` is false when no other passkey exists); the very first passkey needs only a
@@ -87,6 +96,23 @@ never taken from the request; each saved passkey keeps the RP ID it was made wit
                               when opened on its own).
 Errors are ``{"error": {"code", "message", "hint"}}`` with a fitting HTTP status (429 adds
 ``Retry-After``). Messages never contain stack traces or file paths.
+
+Home-screen web app (no sign-in; GET and HEAD; ``Cache-Control: no-cache`` with an ETag; see ``easyui.webapp``)
+--------------------------------------------------------------------------------------------------------------
+Phones fetch these without cookies. They hold only what ``/api/session`` already shows before sign-in (the
+project's title and colours) and easy-ui's own public page code, and pass the same host and origin checks as
+every other request. They come before the catch-all page route.
+
+``GET /manifest.webmanifest``  the web app manifest (``application/manifest+json``): title, short name, colours,
+                              icons; never a dashboard name.
+``GET /app-icon-180.png``, ``/app-icon-192.png``, ``/app-icon-512.png``, ``/app-icon-maskable-512.png``
+                              easy-ui's mark on the project's accent. Only these four exist (no size is read from
+                              the address); the server keeps at most these four in memory and makes them again
+                              when the colours change.
+``GET /sw.js``                the offline shell: a service worker that keeps only easy-ui's own page code, so a
+                              home-screen app opened while the private network is off says so. With
+                              ``offline_shell`` off (``--no-offline-shell``) it is a worker that deletes its copies
+                              and unregisters itself.
 
 The static page is served from ``easyui/web/``: ``/`` is ``index.html``
 (``Cache-Control: no-cache``), ``/assets/...`` are the files under
@@ -122,7 +148,7 @@ Public API
     so ``X-Forwarded-Host`` names the host; see ``easyui.security``), ``idle_seconds``, ``max_body``,
     ``max_queries``, ``query_slots`` (also the number of query workers), ``slot_wait_s``, ``worker_idle_s``
     (an unused worker stops after this long), ``limits``, ``web_dir``, ``session_idle``, ``session_absolute``,
-    ``request_time_s``.
+    ``request_time_s``, ``offline_shell`` (``/sw.js`` is the offline shell; False: the worker that removes itself).
 ``create_app(config, settings=None, *, source=None, preview_token=None, on_preview_link_used=None, on_idle=None) -> ASGI app``
     The app has ``.easyui`` (the ``ServerState``: ``config``, ``sessions``, ``auth``, ``activity``,
     ``source``) for tests and tools.
@@ -130,6 +156,8 @@ Public API
                                           ``easyui.publish``.
 ``cookie_names(app, https, preview=False) -> (session_cookie, device_cookie)``
 ``order_dashboards(items, order) -> list``  the ``[ui] dashboards`` order.
+``web_app_routes() -> list[Route]``       the home-screen web app's public routes.
+``IconCache``                             the at most four icons, per set of colours: ``get(path, colours, make)``.
 ``guarded_protocol()``, ``uvicorn_config(app, **overrides)``, ``stop_signals()``  shared with the preview.
 ``check_bind_address(host) -> str``       the loopback address to bind; raises ``Refused``.
 ``configured_origins(origins=(), hosts=(), env=None) -> tuple[str, ...]``  ``--origin``, ``--allow-host``,
@@ -165,6 +193,7 @@ import secrets
 import signal
 import socket
 import stat
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -185,7 +214,7 @@ from starlette.responses import (
 from starlette.routing import Mount, Route
 
 from easyui import auth as authmod
-from easyui import bundle, passkeys, paths, sandbox, security, spec, webauthn, workers
+from easyui import bundle, passkeys, paths, sandbox, security, spec, webapp, webauthn, workers
 from easyui.appconfig import AppConfig
 from easyui.errors import (
     EasyUIError,
@@ -259,6 +288,9 @@ class ServerSettings:
     # The server listens on a local (unix) socket: set from the listening socket's family (settings_for_listener),
     # never from a request. Only then does X-Forwarded-Host name the request's host (see easyui.security).
     unix_socket: bool = False
+    # /sw.js keeps an offline copy of easy-ui's own page code; False (--no-offline-shell) serves a worker that
+    # deletes its copies and unregisters itself.
+    offline_shell: bool = True
 
 
 class Activity:
@@ -273,6 +305,35 @@ class Activity:
 
     def idle_for(self) -> float:
         return self.clock() - self.last
+
+
+class IconCache:
+    """The home-screen icons, each made once per set of colours.
+
+    It holds at most the four icons of ``webapp.ICONS`` (the routes name them; no size is ever read from a
+    request), and drops them all when the colours change (a publish with another accent). So the public icon
+    addresses cannot be used to make the server draw or keep more than four pictures."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._colours: Any = None
+        self._items: dict[str, tuple[bytes, str]] = {}
+
+    def get(self, path: str, colours: Any, make: Callable[[], bytes]) -> tuple[bytes, str]:
+        """The icon at ``path`` for ``colours`` and its ETag, made with ``make()`` when not kept yet."""
+        if path not in webapp.ICONS:
+            raise KeyError(path)
+        with self._lock:
+            if colours != self._colours:
+                self._colours, self._items = colours, {}
+            got = self._items.get(path)
+            if got is None:
+                data = make()
+                got = self._items[path] = (data, _etag_of(data))
+            return got
+
+    def __len__(self) -> int:
+        return len(self._items)
 
 
 class NothingPublished:
@@ -329,6 +390,8 @@ class ServerState:
     clock: Callable[[], float] = time.time
     origins: security.Origins = field(default_factory=security.Origins)
     _etags: dict[tuple[str, int, int], str] = field(default_factory=dict)
+    icons: IconCache = field(default_factory=lambda: IconCache())
+    _worker: tuple[Any, bytes, str] | None = None  # (what it was made from, the worker, its ETag)
 
 
 # ---------------------------------------------------------------- helpers
@@ -610,6 +673,7 @@ def _settings(st: ServerState, request: Request, session: Session) -> dict[str, 
         "can_change_for": max(0, int(left)),
         "confirm_needed": _confirm_needed(st, session),
         "confirm_possible": _confirm_possible(st, session),
+        "sessions": [s | {"current": s["id"] == session.id} for s in st.sessions.list()],
     }
 
 
@@ -896,6 +960,43 @@ async def api_recovery_codes(request: Request) -> Response:
     return JSONResponse(await run_in_threadpool(_new_codes, st, request, session, body.get("confirm")))
 
 
+def _session_remove(st: ServerState, request: Request, session: Session, sid: Any, confirm: Any) -> dict[str, Any]:
+    _require_recent(st, session)
+    if not isinstance(sid, str) or not sid or len(sid) > 64:
+        raise UsageError("Say which signed-in browser or app to sign out.", hint="Reload the page and try again.")
+    if sid not in {s["id"] for s in st.sessions.list()}:
+        raise NotFound(
+            "No signed-in browser or app has that id (any more), so nothing was signed out.",
+            hint="Reload the page to see the current list.",
+            code="unknown_session",
+        )
+    _require_confirmation(st, request, session, confirm)
+    if not st.sessions.delete_id(sid):
+        raise NotFound(
+            "That browser or app was signed out in the meantime, so nothing more was done.",
+            hint="Reload the page to see the current list.",
+            code="unknown_session",
+        )
+    if sid == session.id:
+        log.warning("a browser signed itself out from the sign-in settings")
+        return {"removed": sid, "signed_in": False}
+    log.warning("a signed-in browser or app was signed out from the sign-in settings")
+    return {"removed": sid, "signed_in": True, **_settings(st, request, session)}
+
+
+async def api_session_remove(request: Request) -> Response:
+    session = require_session(request)
+    st = _state(request)
+    _no_passkeys_in_preview(st)
+    body = await json_body(request, ("id", "confirm"))
+    out = await run_in_threadpool(_session_remove, st, request, session, body.get("id"), body.get("confirm"))
+    resp = JSONResponse(out)
+    if not out["signed_in"]:
+        info = security.request_info(request)
+        _clear_cookie(resp, cookie_names(st.config.name, info.https, st.preview)[0], info.https)
+    return resp
+
+
 async def api_recovery_login(request: Request) -> Response:
     st = _state(request)
     _no_passkeys_in_preview(st)
@@ -1059,6 +1160,98 @@ async def page_ui_file(request: Request) -> Response:
     if inm and etag in [t.strip().removeprefix("W/") for t in inm.split(",")]:
         return Response(status_code=304, headers=headers)
     return Response(data, media_type=ctype, headers=headers)
+
+
+# ---------------------------------------------------------------- the home-screen web app (no sign-in)
+# Phones fetch the manifest and touch icons without cookies, so these answer without a session. They hold only
+# what /api/session already shows before sign-in (the title and colours) and easy-ui's own public worker code.
+
+
+def _etag_of(data: bytes) -> str:
+    return '"' + hashlib.sha256(data).hexdigest()[:32] + '"'
+
+
+def _public_file(request: Request, data: bytes, ctype: str, etag: str) -> Response:
+    headers = {"etag": etag, "cache-control": REVALIDATE}
+    inm = request.headers.get("if-none-match")
+    if inm and etag in [t.strip().removeprefix("W/") for t in inm.split(",")]:
+        return Response(status_code=304, headers=headers)
+    return Response(data, media_type=ctype, headers=headers)
+
+
+def _published_look(st: ServerState) -> Any:
+    """The published look the manifest and icons take their colours from; None when it cannot be read (then
+    the project's ``[ui] accent`` and easy-ui's defaults are used, as for a project with no look)."""
+    try:
+        return _source_styles(st)
+    except (EasyUIError, OSError) as e:
+        log.warning("the published look could not be read for the home-screen icons: %s",
+                    getattr(e, "message", None) or type(e).__name__)
+        return None
+
+
+def _manifest(st: ServerState) -> bytes:
+    return json.dumps(webapp.manifest(st.config, _published_look(st)), ensure_ascii=False, indent=1).encode()
+
+
+async def page_manifest(request: Request) -> Response:
+    """``/manifest.webmanifest``: the project's title and colours, never a dashboard name."""
+    data = await run_in_threadpool(_manifest, _state(request))
+    return _public_file(request, data, webapp.MANIFEST_TYPE, _etag_of(data))
+
+
+def _icon(st: ServerState, path: str) -> tuple[bytes, str]:
+    size, maskable = webapp.ICONS[path]
+    look = _published_look(st)
+    colours = webapp.colours(st.config, look)
+    return st.icons.get(path, tuple(sorted(colours.items())),
+                        lambda: webapp.icon(size, maskable, st.config, look))
+
+
+def _icon_route(path: str) -> Route:
+    async def page_icon(request: Request) -> Response:
+        data, etag = await run_in_threadpool(_icon, _state(request), path)
+        return _public_file(request, data, webapp.ICON_TYPE, etag)
+
+    return Route("/" + path, page_icon, methods=["GET"])
+
+
+def _web_fingerprint(web_dir: Path) -> tuple[tuple[str, int, int], ...]:
+    """Name, change time and size of every file under the page folder: when it changes, the worker is made again."""
+    out = []
+    for dirpath, dirnames, filenames in os.walk(web_dir):
+        dirnames.sort()
+        for name in sorted(filenames):
+            with contextlib.suppress(OSError):
+                s = os.lstat(os.path.join(dirpath, name))
+                out.append((os.path.join(dirpath, name), s.st_mtime_ns, s.st_size))
+    return tuple(out)
+
+
+def _service_worker(st: ServerState) -> tuple[bytes, str]:
+    enabled = st.settings.offline_shell
+    key = (enabled, _web_fingerprint(st.settings.web_dir) if enabled else ())
+    got = st._worker
+    if got is None or got[0] != key:
+        data = webapp.service_worker(st.settings.web_dir, enabled)
+        got = st._worker = (key, data, _etag_of(data))
+    return got[1], got[2]
+
+
+async def page_service_worker(request: Request) -> Response:
+    """``/sw.js``: the offline shell (easy-ui's own page code only), or with ``offline_shell`` off a worker
+    that removes itself."""
+    data, etag = await run_in_threadpool(_service_worker, _state(request))
+    return _public_file(request, data, webapp.SERVICE_WORKER_TYPE, etag)
+
+
+def web_app_routes() -> list[Route]:
+    """The public routes of the home-screen web app; ``create_app`` puts them before the catch-all page route."""
+    return [
+        Route("/" + webapp.MANIFEST_PATH, page_manifest, methods=["GET"]),
+        *(_icon_route(path) for path in webapp.ICONS),
+        Route("/" + webapp.SERVICE_WORKER_PATH, page_service_worker, methods=["GET"]),
+    ]
 
 
 # ---------------------------------------------------------------- static files
@@ -1254,12 +1447,14 @@ def create_app(
         Route("/passkeys/remove", api_passkey_remove, methods=["POST"]),
         Route("/recovery-codes", api_recovery_codes, methods=["POST"]),
         Route("/recovery", api_recovery_login, methods=["POST"]),
+        Route("/sessions/remove", api_session_remove, methods=["POST"]),
     ]
     routes = [
         Mount("/api", routes=api),
         Route("/", page_index, methods=["GET"]),
         Route("/assets/{path:path}", page_asset, methods=["GET"]),
         Route("/ui/{path:path}", page_ui_file, methods=["GET"]),
+        *web_app_routes(),  # before the catch-all, which would otherwise answer these addresses
         Route("/{path:path}", page_other, methods=["GET"]),
     ]
     app = Starlette(
@@ -1881,7 +2076,8 @@ def _cmd_serve(args: argparse.Namespace) -> Any:
     with stop_signals(stop_now) as caught:
         sock, where, kind = open_listener(socket_path=args.socket, port=args.port, bind=args.bind)
         try:
-            settings = settings_for_listener(sock, kind, origins, idle_seconds=idle_minutes * 60)
+            settings = settings_for_listener(sock, kind, origins, idle_seconds=idle_minutes * 60,
+                                             offline_shell=not args.no_offline_shell)
             local_port = settings.local_port
             if not origins and local_port is None:
                 raise UsageError(
@@ -2110,6 +2306,12 @@ def register(subparsers: Any) -> None:
         metavar="N",
         help=f"stop after N minutes without use (0 = never). Default: {DEFAULT_IDLE_MINUTES:g} when systemd started "
         "it (it starts it again on the next visit), otherwise never",
+    )
+    p.add_argument(
+        "--no-offline-shell",
+        action="store_true",
+        help="switch off the offline copy of the page code that phones keep (a home-screen app then shows the "
+        "system's own error when the server cannot be reached); phones that kept one delete it on their next visit",
     )
     p.set_defaults(func=_cmd_serve)
 

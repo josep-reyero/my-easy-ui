@@ -141,12 +141,32 @@ FORBIDDEN = {
 }
 
 
+# pwa.js remembers one thing, that the "Add to Home Screen" hint was shown (test_pwa_storage_is_one_flag).
+STORAGE_ALLOWED = {"pwa.js"}
+
+
 @pytest.mark.parametrize("path", OUR_JS, ids=lambda p: p.name)
 def test_js_uses_no_markup_or_code_from_text(path):
     text = path.read_text(encoding="utf-8")
     found = [name for name, rx in FORBIDDEN.items() if rx.search(text)]
-    # A locked export keeps its link key in the script only: no storage of any kind, in any file.
+    if path.name in STORAGE_ALLOWED:
+        found.remove("localStorage")
+    # A locked export keeps its link key in the script only: no storage of any kind, in any other file.
     assert not found, f"{path.name} uses {found}"
+
+
+def test_pwa_storage_is_one_flag():
+    """The only browser storage: the hint's "shown" flag, read and written in try/catch, never in a shared copy."""
+    text = (ASSETS / "pwa.js").read_text(encoding="utf-8")
+    assert "sessionStorage" not in text
+    uses = re.findall(r"localStorage\.(\w+)\(([^)]*)\)", text)
+    assert uses == [("getItem", "HINT_KEY"), ("setItem", 'HINT_KEY, "1"')]
+    assert 'const HINT_KEY = "easyui-install-hint";' in text
+    for fn in ("hintShown", "rememberHint"):
+        body = re.search(rf"function {fn}\(\) \{{(.*?)\n\}}", text, re.S).group(1)
+        assert body.strip().startswith("try {") and "catch" in body
+    offer = re.search(r"export function maybeOfferInstall\(.*?\n\}", text, re.S).group(0)
+    assert "if (exported || preview || !root || standalone() || !iosSafari() || hintShown()) return null;" in offer
 
 
 # The SVG namespace, and http://localhost in text that tells people where passkeys work (never fetched).
@@ -207,12 +227,22 @@ def _module_refs(path: Path) -> list[Path]:
     return refs
 
 
+def _server_made() -> set[str]:
+    """The page's links the server makes itself (the home-screen app's manifest and icons), not files."""
+    from easyui import webapp
+
+    return {webapp.MANIFEST_PATH, *webapp.ICONS}
+
+
 def test_every_referenced_asset_exists():
     page = _parse(WEB / "index.html")
+    made = _server_made()
     refs = []
     for tag, attrs in page.tags:
         for name in ("href", "src"):
             value = attrs.get(name)
+            if value and tag == "link" and value in made:
+                continue
             if value and tag in ("link", "script", "img"):
                 assert value.startswith("assets/"), f"{tag} {name}={value} must be a relative asset path"
                 refs.append((WEB / value).resolve())
@@ -477,3 +507,437 @@ def test_layout_uses_the_whole_width_and_container_queries():
     assert "safe-area-inset-left" in css and "cqi" in css
     html = (WEB / "index.html").read_text(encoding="utf-8")
     assert "viewport-fit=cover" in html
+
+
+# ---- the home-screen web app (phones: manifest links, offline shell, wording, "Signed in on") ------------------
+
+
+def _head(path: Path = WEB / "index.html") -> list[tuple[str, dict[str, str | None]]]:
+    return _parse(path).tags
+
+
+def test_csp_lets_the_page_register_its_own_worker_only():
+    from easyui import security
+
+    page = _parse(WEB / "index.html")
+    meta = next(a.get("content") for t, a in page.tags if t == "meta" and (a.get("http-equiv") or "").lower() == "content-security-policy")
+    for policy in (meta, security.CSP):
+        assert "worker-src 'self'" in policy
+        assert "script-src 'self'" in policy and "manifest-src 'self'" in policy
+    # The two policies stay one (test_server_csp_header_matches_the_page_policy checks every directive).
+    assert security.CSP == meta + "; frame-ancestors 'none'"
+
+
+def test_index_links_the_manifest_and_touch_icon():
+    from easyui import webapp
+
+    tags = _head()
+    links = {a.get("rel"): a.get("href") for t, a in tags if t == "link"}
+    assert links["manifest"] == webapp.MANIFEST_PATH == "manifest.webmanifest"
+    assert links["apple-touch-icon"] == "app-icon-180.png"
+    assert webapp.ICONS["app-icon-180.png"] == (180, False)
+    metas = [(a.get("name"), a.get("content"), a.get("media")) for t, a in tags if t == "meta" and a.get("name")]
+    assert ("theme-color", "#f3f5f7", "(prefers-color-scheme: light)") in metas
+    assert ("theme-color", "#161a20", "(prefers-color-scheme: dark)") in metas
+    assert [m for m in metas if m[0] == "theme-color"] == [m for m in metas if m[0] == "theme-color" and m[2]]
+    assert ("apple-mobile-web-app-capable", "yes", None) in metas
+    assert ("mobile-web-app-capable", "yes", None) in metas
+    assert ("apple-mobile-web-app-status-bar-style", "default", None) in metas
+    # index.html is the same file for every project: no title of its own for the home screen.
+    assert not [m for m in metas if m[0] == "apple-mobile-web-app-title"]
+
+
+def test_theme_colours_follow_the_base_tokens():
+    css = (ASSETS / "style.css").read_text(encoding="utf-8")
+    root, _, rest = css.partition("@media (prefers-color-scheme: dark)")
+    light = re.search(r"--base-paper:\s*(#[0-9a-f]{6})", root).group(1)
+    dark = re.search(r"--base-paper:\s*(#[0-9a-f]{6})", rest).group(1)
+    html = (WEB / "index.html").read_text(encoding="utf-8")
+    assert f'content="{light}" media="(prefers-color-scheme: light)"' in html
+    assert f'content="{dark}" media="(prefers-color-scheme: dark)"' in html
+
+
+def test_export_pages_have_no_manifest_or_touch_icon(tmp_path):
+    from easyui import export
+
+    pages = [
+        export._html("Demo", "{}", locked=False),
+        export._single_html("Demo", "{}", "", WEB),
+    ]
+    for text in pages:
+        assert 'rel="manifest"' not in text and "apple-touch-icon" not in text and "worker-src" not in text
+        assert "webmanifest" not in text and "app-icon" not in text
+
+
+def test_export_bundle_carries_the_shell_code_but_never_registers_it():
+    """The shared copy's one script holds pwa.js (app.js imports it); it registers nothing there."""
+    from easyui import export
+
+    js = export.bundle_js(WEB)
+    assert '__m["pwa.js"]' in js
+    app = (ASSETS / "app.js").read_text(encoding="utf-8")
+    assert "registerShell({ exported: state.exported, preview: state.preview });" in app
+    pwa = (ASSETS / "pwa.js").read_text(encoding="utf-8")
+    assert "if (exported || preview) return false;" in pwa
+    assert 'if (location.protocol !== "https:") return false;' in pwa
+
+
+def test_standalone_header_clears_the_status_bar():
+    css = (ASSETS / "style.css").read_text(encoding="utf-8")
+    assert re.search(r"@media \(display-mode: standalone\) \{\s*\.top \{\s*padding-top: env\(safe-area-inset-top, 0px\);", css)
+
+
+def test_app_registers_the_shell_after_the_session_and_retries_when_back():
+    app = (ASSETS / "app.js").read_text(encoding="utf-8")
+    boot = re.search(r"async function boot\(\) \{(.*?)\n\}", app, re.S).group(1)
+    assert boot.index("session = await api.session();") < boot.index("registerShell(")
+    assert 'if (err && err.code === "offline") state.stopWaiting = whenBack(again);' in app
+    fatal = re.search(r"function fatal\(err, retry\) \{(.*?)\n\}", app, re.S).group(1)
+    assert "tryAgain(err, retry)" in fatal and "on: { click: again }" in fatal
+    leave = re.search(r"function leaveView\(\) \{(.*?)\n\}", app, re.S).group(1)
+    assert "state.stopWaiting()" in leave
+    assert "maybeOfferInstall(root, { before: main, exported: state.exported, preview: state.preview });" in app
+
+
+def test_api_asks_the_server_to_remove_a_session():
+    api = (ASSETS / "api.js").read_text(encoding="utf-8")
+    assert 'sessionRemove: (id, confirm) => call("POST", "sessions/remove", confirm ? { id, confirm } : { id }),' in api
+    settings = (ASSETS / "settings.js").read_text(encoding="utf-8")
+    assert "const out = await api.sessionRemove(s.id, await this.confirmation());" in settings
+    assert 'h("h2", { class: "settings-h", text: "Signed in on" })' in settings
+    # The current session has no Remove (Sign out does that); others need two steps.
+    assert "if (!s.current && this.confirming === key)" in settings and "} else if (!s.current) {" in settings
+
+
+def _signed_in_and_out(built_app):
+    from starlette.testclient import TestClient
+
+    from conftest import site_settings
+    from easyui import auth, server
+
+    cfg = built_app.config()
+    pw = "correct horse battery staple"
+    auth.set_password(cfg.state.auth, pw)
+    base = "http://localhost"
+
+    def client():
+        asgi = server.create_app(cfg, server.ServerSettings(**site_settings(base, {})))
+        return TestClient(asgi, base_url=base)
+
+    out, signed = client(), client()
+    r = signed.post("/api/login", json={"password": pw}, headers={"origin": base})
+    assert r.status_code == 200, r.text
+    assert signed.get("/api/session").json()["signed_in"] is True
+    assert out.get("/api/session").json()["signed_in"] is False
+    return out, signed
+
+
+def test_page_code_is_the_same_whoever_asks(built_app, monkeypatch):
+    """The offline shell caches index.html and web/assets/: nothing private may ever be in them."""
+    from argon2 import PasswordHasher
+    from argon2.low_level import Type
+
+    from easyui import auth
+
+    monkeypatch.setattr(auth, "_hasher", PasswordHasher(time_cost=1, memory_cost=8, parallelism=1, hash_len=16,
+                                                        salt_len=16, type=Type.ID))
+    out, signed = _signed_in_and_out(built_app)
+    paths = ["/", "/index.html"] + [f"/assets/{p.relative_to(ASSETS).as_posix()}" for p in sorted(ASSETS.rglob("*"))
+                                     if p.is_file() and not p.name.startswith(".")]
+    seen = 0
+    for path in paths:
+        a, b = out.get(path), signed.get(path)
+        assert a.status_code == b.status_code, path
+        if a.status_code != 200:
+            continue
+        assert a.content == b.content, f"{path} differs with a session"
+        assert "set-cookie" not in a.headers and "set-cookie" not in b.headers, path
+        disk = WEB / "index.html" if path in ("/", "/index.html") else ASSETS / path[len("/assets/"):]
+        assert a.content == disk.read_bytes(), f"{path} is not the file as it is"
+        seen += 1
+    assert seen >= len(OUR_JS) + 2
+
+
+# ---- the same, run in Node.js with a tiny fake browser ------------------------------------------------------
+
+FAKE_BROWSER = r"""
+class Node {}
+class El extends Node {
+  constructor(tag) { super(); this.tag = tag; this.children = []; this.attrs = {}; this.listeners = {}; this.parentNode = null;
+    this.className = ""; this.textContent = ""; this.dataset = {}; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+  addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+  append(...xs) { for (const x of xs) { x.parentNode = this; this.children.push(x); } }
+  replaceChildren(...xs) { this.children = []; this.append(...xs); }
+  insertBefore(x, ref) { x.parentNode = this; const i = ref ? this.children.indexOf(ref) : -1;
+    if (i < 0) this.children.push(x); else this.children.splice(i, 0, x); }
+  remove() { if (this.parentNode) this.parentNode.children = this.parentNode.children.filter((c) => c !== this); this.parentNode = null; }
+  click() { for (const fn of this.listeners.click || []) fn({}); }
+  text() { return this.textContent + this.children.map((c) => (c.text ? c.text() : c.data || "")).join(""); }
+  find(cls) { if (this.className.split(" ").includes(cls)) return this;
+    for (const c of this.children) { const f = c.find && c.find(cls); if (f) return f; } return null; }
+}
+const winListeners = {};
+const docListeners = {};
+const metas = [new El("meta"), new El("meta")];
+metas.forEach((m, i) => m.setAttribute("content", i ? "#161a20" : "#f3f5f7"));
+const store = new Map();
+globalThis.__fake = { winListeners, docListeners, metas, store, registered: [], storageThrows: false, media: {} };
+globalThis.Node = Node;
+globalThis.document = {
+  baseURI: "https://dash.example.test/",
+  visibilityState: "visible",
+  createElement: (t) => new El(t),
+  createElementNS: (_ns, t) => new El(t),
+  createTextNode: (s) => ({ data: s, parentNode: null }),
+  addEventListener: (t, fn) => (docListeners[t] ||= []).push(fn),
+  removeEventListener: (t, fn) => { docListeners[t] = (docListeners[t] || []).filter((f) => f !== fn); },
+  querySelectorAll: (sel) => (sel === 'meta[name="theme-color"]' ? metas : []),
+  querySelector: (sel) => (sel === 'meta[name="theme-color"]' ? metas[0] : null),
+  documentElement: { dataset: {}, style: { setProperty() {}, removeProperty() {} } },
+};
+globalThis.location = { protocol: "https:", pathname: "/" };
+globalThis.window = globalThis;
+window.addEventListener = (t, fn) => (winListeners[t] ||= []).push(fn);
+window.removeEventListener = (t, fn) => { winListeners[t] = (winListeners[t] || []).filter((f) => f !== fn); };
+window.matchMedia = (q) => ({ matches: Boolean(__fake.media[q]), addEventListener() {} });
+Object.defineProperty(globalThis, "localStorage", { configurable: true, get() {
+  if (__fake.storageThrows) throw new Error("blocked");
+  return { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)) };
+} });
+const nav = { onLine: true, userAgent: "", maxTouchPoints: 0,
+  serviceWorker: { register: async (url, opts) => { __fake.registered.push([url, opts]); return {}; } } };
+Object.defineProperty(globalThis, "navigator", { configurable: true, value: nav });
+globalThis.fire = (where, type) => { for (const fn of [...(where[type] || [])]) fn({}); };
+"""
+
+PWA_RUNNER = FAKE_BROWSER + r"""
+import { pathToFileURL } from "node:url";
+const pwa = await import(pathToFileURL(process.argv[2]).href);
+const out = {};
+const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+const IPAD = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
+const CHROME_IOS = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/130.0 Mobile/15E148 Safari/604.1";
+const DESKTOP = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
+
+// registerShell: only the live server over https, with service workers, not the app sign-in page.
+out.allowed = [
+  pwa.shellAllowed({}),
+  pwa.shellAllowed({ exported: { made: "x" } }),
+  pwa.shellAllowed({ preview: true }),
+];
+location.protocol = "http:"; out.allowed.push(pwa.shellAllowed({})); location.protocol = "https:";
+location.pathname = "/app-sign-in"; out.allowed.push(pwa.shellAllowed({})); location.pathname = "/";
+const sw = navigator.serviceWorker; delete navigator.serviceWorker; out.allowed.push(pwa.shellAllowed({})); navigator.serviceWorker = sw;
+out.registered = [pwa.registerShell({}), pwa.registerShell({ preview: true })];
+document.baseURI = "https://dash.example.test/fitness/";
+pwa.registerShell({});
+document.baseURI = "https://dash.example.test/";
+await new Promise((r) => setTimeout(r, 0));
+out.calls = __fake.registered;
+
+// iosSafari / standalone
+const ua = (s) => { navigator.userAgent = s; };
+navigator.maxTouchPoints = 5;
+out.safari = [IPHONE, IPAD, CHROME_IOS, DESKTOP].map((s) => { ua(s); return pwa.iosSafari(); });
+navigator.maxTouchPoints = 0; ua(IPAD); out.safari.push(pwa.iosSafari());
+
+// maybeOfferInstall: once, on iOS Safari, not standalone, not in a copy or preview.
+ua(IPHONE);
+const root = document.createElement("div"); const main = document.createElement("main"); root.append(main);
+out.offer = [];
+out.offer.push(Boolean(pwa.maybeOfferInstall(root, { before: main, preview: true })));
+out.offer.push(Boolean(pwa.maybeOfferInstall(root, { before: main, exported: { made: "x" } })));
+navigator.standalone = true; out.offer.push(Boolean(pwa.maybeOfferInstall(root, { before: main }))); delete navigator.standalone;
+__fake.media["(display-mode: standalone)"] = true; out.offer.push(Boolean(pwa.maybeOfferInstall(root, { before: main })));
+__fake.media["(display-mode: standalone)"] = false;
+ua(DESKTOP); out.offer.push(Boolean(pwa.maybeOfferInstall(root, { before: main }))); ua(IPHONE);
+const hint = pwa.maybeOfferInstall(root, { before: main });
+out.hintFirst = root.children[0] === hint && root.children[1] === main;
+out.hintText = hint.text();
+out.stored = [...__fake.store.entries()];
+out.again = Boolean(pwa.maybeOfferInstall(root, { before: main }));
+hint.find("btn-secondary").click();
+out.afterGotIt = root.children.length;
+__fake.store.clear(); __fake.storageThrows = true;
+out.blocked = Boolean(pwa.maybeOfferInstall(root, { before: main }));
+__fake.storageThrows = false;
+
+// whenBack: once, on online or on coming back to the page; stop() ends the wait.
+let n = 0;
+pwa.whenBack(() => { n += 1; });
+fire(__fake.winListeners, "online"); fire(__fake.winListeners, "online");
+out.online = n;
+n = 0; pwa.whenBack(() => { n += 1; });
+document.visibilityState = "hidden"; fire(__fake.docListeners, "visibilitychange");
+out.hidden = n;
+document.visibilityState = "visible"; fire(__fake.docListeners, "visibilitychange"); fire(__fake.winListeners, "online");
+out.visible = n;
+n = 0; const stop = pwa.whenBack(() => { n += 1; }); stop();
+fire(__fake.winListeners, "online"); fire(__fake.docListeners, "visibilitychange");
+out.stopped = n;
+out.left = [(__fake.winListeners.online || []).length, (__fake.docListeners.visibilitychange || []).length];
+console.log(JSON.stringify(out));
+"""
+
+
+def _node(tmp_path: Path, name: str, script: str, *args: str) -> dict:
+    runner = tmp_path / name
+    runner.write_text(script, encoding="utf-8")
+    proc = subprocess.run([NODE, str(runner), *args], capture_output=True, text=True, timeout=60, check=False)
+    assert proc.returncode == 0, proc.stderr
+    return json.loads(proc.stdout)
+
+
+@pytest.mark.skipif(NODE is None, reason="Node.js is not installed")
+def test_pwa_shell_hint_and_retry(tmp_path):
+    out = _node(tmp_path, "pwa.mjs", PWA_RUNNER, str(ASSETS / "pwa.js"))
+    # live https / shared copy / preview / http / app sign-in page / no service workers
+    assert out["allowed"] == [True, False, False, False, False, False]
+    assert out["registered"] == [True, False]
+    assert out["calls"] == [
+        ["/sw.js", {"scope": "/", "updateViaCache": "none"}],
+        ["/fitness/sw.js", {"scope": "/fitness/", "updateViaCache": "none"}],
+    ]
+    # iPhone Safari, iPad Safari (says Macintosh, has touch), Chrome on iOS, a desktop, a real Mac
+    assert out["safari"] == [True, True, False, False, False]
+    # preview, shared copy, standalone (iOS), standalone (display mode), not iOS Safari
+    assert out["offer"] == [False, False, False, False, False]
+    assert out["hintFirst"] is True
+    assert out["hintText"] == "Put your dashboards on your Home Screen: tap Share, then Add to Home Screen.Got it"
+    assert out["stored"] == [["easyui-install-hint", "1"]]
+    assert out["again"] is False  # shown once
+    assert out["afterGotIt"] == 1
+    assert out["blocked"] is False  # storage blocked: never rather than every time
+    assert out["online"] == 1
+    assert out["hidden"] == 0 and out["visible"] == 1
+    assert out["stopped"] == 0
+    assert out["left"] == [0, 0]
+
+
+API_RUNNER = FAKE_BROWSER + r"""
+import { pathToFileURL } from "node:url";
+const out = {};
+globalThis.fetch = async () => { throw new TypeError("Load failed"); };
+const { api } = await import(pathToFileURL(process.argv[2]).href);
+const grab = async () => { try { await api.session(); return null; } catch (e) { return [e.code, e.message, e.hint]; } };
+navigator.onLine = false; out.phoneOffline = await grab();
+navigator.onLine = true; out.privateNetwork = await grab();
+globalThis.fetch = async () => ({ ok: false, status: 502, headers: { get: () => null }, json: async () => { throw new Error("html"); } });
+out.badGateway = await grab();
+console.log(JSON.stringify(out));
+"""
+
+API_LOCAL_RUNNER = FAKE_BROWSER + r"""
+import { pathToFileURL } from "node:url";
+document.baseURI = "http://127.0.0.1:8750/";
+globalThis.fetch = async () => { throw new TypeError("Failed to fetch"); };
+const { api } = await import(pathToFileURL(process.argv[2]).href);
+try { await api.session(); } catch (e) { console.log(JSON.stringify([e.code, e.message, e.hint])); }
+"""
+
+
+@pytest.mark.skipif(NODE is None, reason="Node.js is not installed")
+def test_offline_wording_tells_phone_network_and_server_apart(tmp_path):
+    out = _node(tmp_path, "api.mjs", API_RUNNER, str(ASSETS / "api.js"))
+    assert out["phoneOffline"] == ["offline", "This phone is offline.", "Connect to Wi-Fi or mobile data, then try again."]
+    assert out["privateNetwork"] == [
+        "offline",
+        "Your dashboards cannot be reached right now.",
+        "They are only on your private network. Open the Tailscale app and check that it is connected, then tap Try again.",
+    ]
+    assert out["badGateway"][0] == "error"
+    assert out["badGateway"][1] == "The dashboard server is not answering right now."
+    local = _node(tmp_path, "api-local.mjs", API_LOCAL_RUNNER, str(ASSETS / "api.js"))
+    assert local[0] == "offline" and "easy-ui serve" in local[2] and "Tailscale" not in local[2]
+
+
+THEME_RUNNER = FAKE_BROWSER + r"""
+import { pathToFileURL } from "node:url";
+globalThis.getComputedStyle = () => ({ getPropertyValue: () => "" });
+const theme = await import(pathToFileURL(process.argv[2]).href);
+theme.setAccent("#2f6fdf");
+const light = __fake.metas.map((m) => m.getAttribute("content"));
+console.log(JSON.stringify({ light }));
+"""
+
+
+@pytest.mark.skipif(NODE is None, reason="Node.js is not installed")
+def test_theme_updates_every_theme_colour(tmp_path):
+    out = _node(tmp_path, "theme.mjs", THEME_RUNNER, str(ASSETS / "theme.js"))
+    # Both metas take the page colour (the light page here, tinted with a trace of the accent).
+    first, second = out["light"]
+    assert first == second and first.startswith("#") and first != "#161a20"
+
+
+SETTINGS_RUNNER = FAKE_BROWSER + r"""
+import { pathToFileURL } from "node:url";
+const calls = [];
+let sessions = [
+  { id: "a".repeat(16), how: "passkey", device: "Browser", created: 0, seen: 0, current: true },
+  { id: "b".repeat(16), how: "password", device: "Browser", created: 0, seen: 0, current: false },
+];
+globalThis.fetch = async (url, init) => {
+  const path = new URL(url).pathname;
+  calls.push([init.method, path, init.body ? JSON.parse(init.body) : null]);
+  let body;
+  if (path === "/api/signin") {
+    body = { passkeys: [], max_passkeys: 10, passkeys_here: true, password_set: true, password_sign_in: true,
+             recovery: { total: 0, left: 0 }, can_change_for: 300, confirm_needed: false, sessions };
+  } else if (path === "/api/sessions/remove") {
+    sessions = sessions.filter((s) => s.id !== JSON.parse(init.body).id);
+    body = { removed: true };
+  }
+  return { ok: true, status: 200, headers: { get: () => null }, json: async () => body };
+};
+const mod = await import(pathToFileURL(process.argv[2]).href);
+const now = new Date(2026, 11, 1, 15, 0);
+const at = (y, m, d, hh = 9) => new Date(y, m, d, hh).getTime() / 1000;
+const out = {};
+out.when = [at(2026, 11, 1, 1), at(2026, 10, 30, 23), at(2026, 10, 29), at(2025, 11, 1), null].map((s) => mod.when(s, now));
+out.lines = [
+  mod.sessionLine({ current: true, how: "passkey", device: "Browser", created: at(2026, 11, 1), seen: at(2026, 11, 1) }, now),
+  mod.sessionLine({ current: false, how: "app", device: "iPhone app", created: at(2026, 11, 1), seen: at(2026, 11, 1) }, now),
+  mod.sessionLine({ current: false, how: "password", device: "Browser", created: at(2026, 10, 20), seen: at(2026, 10, 30) }, now),
+  mod.sessionLine({ current: true, how: "app", device: "iPhone app", created: at(2026, 11, 1), seen: at(2026, 11, 1) }, now),
+];
+const page = new mod.SignInSettings({ app: { name: "demo" }, onSignInAgain() {} });
+const tick = () => new Promise((r) => setTimeout(r, 0));
+await tick(); await tick();
+const section = () => page.el.children[0].children.find((c) => c.text().startsWith("Signed in on"));
+out.panel = section().text();
+const buttons = (el, acc = []) => { if (el.tag === "button") acc.push(el); for (const c of el.children || []) buttons(c, acc); return acc; };
+out.buttons = buttons(section()).map((b) => b.textContent);
+buttons(section())[0].click();
+out.confirm = buttons(section()).map((b) => b.textContent);
+buttons(section()).find((b) => b.textContent === "Remove").click();
+await tick(); await tick(); await tick();
+out.calls = calls;
+out.after = buttons(section()).map((b) => b.textContent);
+out.flash = page.el.children[0].children.map((c) => c.text()).find((t) => t.startsWith("Removed"));
+console.log(JSON.stringify(out));
+"""
+
+
+@pytest.mark.skipif(NODE is None, reason="Node.js is not installed")
+def test_signed_in_on_lists_and_removes_sessions(tmp_path):
+    out = _node(tmp_path, "settings.mjs", SETTINGS_RUNNER, str(ASSETS / "settings.js"))
+    assert out["when"] == ["today", "yesterday", "29 Nov", "1 Dec 2025", None]
+    assert out["lines"] == [
+        {"name": "This browser", "meta": "signed in with a passkey · added today"},
+        {"name": "iPhone app", "meta": "added today · last used today"},
+        {"name": "Browser", "meta": "signed in with the password · added 20 Nov · last used yesterday"},
+        {"name": "This app", "meta": "added today"},
+    ]
+    assert out["panel"].startswith("Signed in on")
+    assert "This browser" in out["panel"]
+    assert out["buttons"] == ["Remove"]  # only the other session; this one signs out with Sign out
+    assert out["confirm"] == ["Remove", "Keep"]
+    assert out["calls"] == [
+        ["GET", "/api/signin", None],
+        ["POST", "/api/sessions/remove", {"id": "b" * 16}],
+        ["GET", "/api/signin", None],
+    ]
+    assert out["after"] == []
+    assert out["flash"].startswith("Removed “Browser”.")

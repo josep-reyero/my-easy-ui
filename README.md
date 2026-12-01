@@ -294,6 +294,60 @@ page is described in [docs/DESIGN.md](docs/DESIGN.md), and how a project changes
 <img src="docs/screenshots/signin.png" alt="The sign-in page: passkey first, the password as a fallback" width="520">
 </p>
 
+## On your phone
+
+A project's dashboards go on a phone's home screen as an app of their own: the project's title
+under an icon in the project's colour, full screen, in the page's light or dark colours, signed
+in. Nothing comes from an app store, and the phone keeps easy-ui's page code and nothing of your
+data. It needs the dashboards served over HTTPS on the private network (see **Serving
+privately** above), and the phone in that network as the same person as your computer.
+
+1. On the iPhone, install the Tailscale app from the App Store and sign in with the same account
+   as on your computer; allow the VPN it asks for.
+2. Open the dashboards' address (for example `https://myserver.example.ts.net`) in **Safari**.
+3. Sign in with your passkey: one saved in Apple Passwords with iCloud Keychain is on the phone
+   too. Without one there, sign in with the password or a recovery code, and the page offers to
+   add a passkey on this iPhone.
+4. The page shows a tip once: tap Share, then Add to Home Screen, then Add.
+
+Opened from the home screen it stays signed in (the first time it may ask for the passkey once
+more, because home-screen apps keep their own cookies), and asks again after 7 days without use
+or 30 days in any case. When the dashboards cannot be reached, it says why in plain words: the
+phone is offline, the private network is off ("Open the Tailscale app and check that it is
+connected"), or the server is not answering; and it tries again by itself when the phone is back
+online or the app is opened again.
+
+For this, four kinds of address answer without a sign-in: `/manifest.webmanifest`, the icons
+`/app-icon-180.png`, `/app-icon-192.png`, `/app-icon-512.png` and `/app-icon-maskable-512.png`,
+and `/sw.js`. They hold what the sign-in page already shows (the project's title and colours),
+never a dashboard's name or data, and they pass the same address checks as every other request.
+`/sw.js` is a small service worker that keeps a copy of easy-ui's own page code (the same for
+every project and every person), so the app opens and explains itself when the network is off;
+it never keeps an answer from `/api/` or anything from `/ui/`, so a lost phone's copy holds
+nothing private. `easy-ui serve --no-offline-shell` switches it off: phones then get a worker
+that deletes its copy and removes itself. Shared copies, the preview and pictures never register
+it.
+
+**Signed in on.** **Sign-in** in the header lists every browser and app signed in to the
+dashboards, how and when each signed in and when it was last used, with Remove on each of the
+others (like the other sign-in changes: within 10 minutes of signing in, and confirmed with a
+passkey when this browser signed in with the password or a recovery code). Sign out ends this
+browser's own sign-in. The fallback, on the server as the account that runs the dashboards:
+`easy-ui sessions` lists them, `easy-ui sessions remove ID` signs one out, and
+`easy-ui sessions remove --all` signs out every one (see
+[docs/SPEC.md](docs/SPEC.md#signed-in-browsers-and-apps)).
+
+**A lost phone.** None of this needs a terminal:
+
+1. In the Tailscale admin console, remove the phone from your private network. From then on it
+   reaches none of your servers.
+2. In the dashboards, **Sign-in**, then **Signed in on**: remove the phone's lines (or, on the
+   server, `easy-ui sessions remove --all`, which signs out every device).
+3. In Find My, mark the phone as lost or erase it.
+
+Step 2 alone closes the dashboards; step 1 closes every server on the private network to that
+phone. If the phone may be in someone's hands and unlocked, do step 1 first.
+
 ## Where things live
 
 On your own computer:
@@ -341,8 +395,9 @@ be installed outside `/var/lib/mes` and outside home folders (for example `/usr/
 v1. Everything above works: the dashboard format and its checks, the data copy, the query
 sandbox, publishing with versions and rollback, the server with passkeys, password and recovery
 codes, the browser page, chart zoom, pages for one thing opened from a table's rows, themes and
-project stylesheets, the preview, static exports, pictures, the systemd files, and
-dashboards, sections and looks contributed by a project's apps. Known
+project stylesheets, the preview, static exports, pictures, the systemd files,
+dashboards, sections and looks contributed by a project's apps, the dashboards as a home-screen
+app on a phone, and the list of signed-in browsers and apps. Known
 limits: formatting is English-style only (`1,234.5`, `14 Mar 2026`); charts space points evenly
 (one per row; missing days and weeks of a regular daily or weekly series become gaps), which
 suits daily and weekly series and samples taken at a steady rate; a zoom belongs to the open page
@@ -351,7 +406,7 @@ dashboards; a browser that has never signed in can be
 kept from signing in *with the password* by someone on the private network who keeps sending
 wrong passwords (passkeys and recovery codes are not affected); passkeys need `localhost` or
 HTTPS and work only on the configured web addresses; a shared copy shows one set of control values. Tested with Chromium; not yet with Safari
-or Firefox; the systemd files are checked by tests, not yet on a real server.
+or Firefox, nor on a real phone's home screen; the systemd files are checked by tests, not yet on a real server.
 
 ## Installing
 

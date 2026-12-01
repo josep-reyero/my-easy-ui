@@ -27,6 +27,37 @@ function fallback(status) {
   ];
 }
 
+const LOCAL = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * The error for a request that got no answer at all. It tells a phone that is offline from a private network
+ * (Tailscale) that is off; on the computer that runs the dashboards (localhost), the server itself has stopped.
+ * (An answer of 502, 503 or 504 means the network is up and the server machine is not answering: see fallback.)
+ */
+export function offline() {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return new ApiError({
+      code: "offline",
+      message: "This phone is offline.",
+      hint: "Connect to Wi-Fi or mobile data, then try again.",
+    });
+  }
+  if (LOCAL.has(new URL(document.baseURI).hostname)) {
+    return new ApiError({
+      code: "offline",
+      message: "The dashboard server is not answering.",
+      hint: "It may have stopped (started by hand, it runs until it is stopped). Start it again with easy-ui serve "
+        + "or easy-ui preview, then try again.",
+    });
+  }
+  return new ApiError({
+    code: "offline",
+    message: "Your dashboards cannot be reached right now.",
+    hint: "They are only on your private network. Open the Tailscale app and check that it is connected, then "
+      + "tap Try again.",
+  });
+}
+
 function retryAfterOf(res, err) {
   for (const v of [err && err.retry_after, err && err.retry_after_s, err && err.wait_s, res.headers.get("Retry-After")]) {
     const n = Number(v);
@@ -48,13 +79,7 @@ async function call(method, path, body) {
       cache: "no-store",
     });
   } catch {
-    throw new ApiError({
-      code: "offline",
-      message: "The dashboard server is not answering.",
-      hint: "It may have stopped (started by hand, it runs until it is stopped; as a service it starts again on "
-        + "the next visit), or this device may be offline. Start it again with easy-ui serve if needed, check the "
-        + "network, then try again.",
-    });
+    throw offline();
   }
   let data = null;
   try {
@@ -106,4 +131,5 @@ export const api = {
   passwordSignIn: (on, confirm) => call("POST", "signin/password", confirm ? { on, confirm } : { on }),
   recoveryCodes: (confirm) => call("POST", "recovery-codes", confirm ? { confirm } : {}),
   recoveryLogin: (code) => call("POST", "recovery", { code }),
+  sessionRemove: (id, confirm) => call("POST", "sessions/remove", confirm ? { id, confirm } : { id }),
 };
