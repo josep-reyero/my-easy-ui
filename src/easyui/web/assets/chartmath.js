@@ -219,3 +219,176 @@ export function dateTicks(xs, width, charWidth = 6.6) {
   labels.set(i0, spansYears ? `${MONTHS[first.m]} ${first.y}` : dayLabel(first));
   return { labels, unit: "ends" };
 }
+
+// ---- times of day -------------------------------------------------------------
+
+const DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?/;
+const CLOCK = /^(\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$/;
+const SECOND = 1000;
+const MINUTE = 60 * SECOND;
+const HOUR = 60 * MINUTE;
+const TIME_STEPS = [SECOND, 2 * SECOND, 5 * SECOND, 10 * SECOND, 15 * SECOND, 30 * SECOND, MINUTE, 2 * MINUTE,
+  5 * MINUTE, 10 * MINUTE, 15 * MINUTE, 30 * MINUTE, HOUR, 2 * HOUR, 3 * HOUR, 6 * HOUR, 12 * HOUR];
+
+/**
+ * Each x as milliseconds on a wall clock read as UTC, for axes of times: "YYYY-MM-DD HH:MM[:SS]" (or with T) as
+ * written, or a time of day "HH:MM[:SS]" (a night that passes midnight goes on into the next day). Returns
+ * {ms, clock} or null when the values are not times (a missing value is null in ms).
+ */
+export function timeValues(xs) {
+  const ms = [];
+  let clock = null;
+  let day = 0;
+  let prev = null;
+  let any = false;
+  for (const x of xs) {
+    if (x === null || x === undefined || x === "") {
+      ms.push(null);
+      continue;
+    }
+    if (typeof x !== "string") return null;
+    let m = DATE_TIME.exec(x);
+    if (m && clock !== true) {
+      clock = false;
+      const t = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6] || 0));
+      if (!Number.isFinite(t)) return null;
+      ms.push(t);
+      any = true;
+      continue;
+    }
+    m = CLOCK.exec(x);
+    if (!m || clock === false || Number(m[1]) > 23 || Number(m[2]) > 59 || Number(m[3] || 0) > 59) return null;
+    clock = true;
+    let t = (Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3] || 0)) * SECOND + day;
+    // A time of day earlier than the one before by more than half a day: the next day began.
+    if (prev !== null && t < prev - 12 * HOUR) {
+      day += 24 * HOUR;
+      t += 24 * HOUR;
+    }
+    prev = t;
+    ms.push(t);
+    any = true;
+  }
+  return any ? { ms, clock: Boolean(clock) } : null;
+}
+
+function two(n) {
+  return String(n).padStart(2, "0");
+}
+
+/**
+ * Labels for an axis of times (points spaced one per row), the finest round step that fits: every second, 5 s,
+ * ..., minute, 5 min, quarter of an hour, hour, ..., 12 h. A label goes on the first point of each step, saying
+ * the step's own time ("07:05", or "07:05:30" below a minute); a new day on an axis of dates and times is named
+ * ("14 Mar"). Longer spans are labelled by day (dateTicks). `offset` is added to each index (a zoomed part of a
+ * longer axis). Returns {labels: Map(index -> text), unit} or null when the values are not times.
+ */
+export function timeTicks(xs, width, charWidth = 6.6, offset = 0) {
+  const tv = timeValues(xs);
+  if (!tv) return null;
+  const { ms, clock } = tv;
+  const n = xs.length;
+  const per = n > 1 ? width / (n - 1) : width;
+  const gap = Math.max(charWidth * 4.2, 24);
+  const known = ms.filter((t) => t !== null);
+  const span = known.length ? known[known.length - 1] - known[0] : 0;
+  // No step finer than the points themselves (data every 5 minutes is not labelled by the second).
+  const gaps = [];
+  for (let k = 1; k < known.length; k += 1) if (known[k] > known[k - 1]) gaps.push(known[k] - known[k - 1]);
+  gaps.sort((a, b) => a - b);
+  const spacing = gaps.length ? gaps[Math.floor(gaps.length / 2)] : 0;
+  for (const step of TIME_STEPS) {
+    if (span / step > 400) continue; // far too many: not worth trying
+    if (step < spacing) continue;
+    const idx = [];
+    let last = null;
+    for (let i = 0; i < n; i += 1) {
+      const t = ms[i];
+      if (t === null) continue;
+      const b = Math.floor(t / step);
+      if (last === null ? t % step === 0 : b !== last) idx.push(i);
+      last = b;
+    }
+    if (!idx.length) continue;
+    const chars = step < MINUTE ? 8 : 5;
+    let ok = true;
+    for (let k = 1; k < idx.length; k += 1) {
+      if ((idx[k] - idx[k - 1]) * per < chars * charWidth + gap) {
+        ok = false;
+        break;
+      }
+    }
+    if (!ok) continue;
+    const labels = new Map();
+    for (const i of idx) {
+      const t = Math.floor(ms[i] / step) * step;
+      const d = new Date(t);
+      const midnight = d.getUTCHours() === 0 && d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0;
+      let text = `${two(d.getUTCHours())}:${two(d.getUTCMinutes())}${step < MINUTE ? `:${two(d.getUTCSeconds())}` : ""}`;
+      if (midnight && !clock && i > 0) text = `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
+      labels.set(i + offset, text);
+    }
+    return { labels, unit: step < MINUTE ? "seconds" : step < HOUR ? "minutes" : "hours" };
+  }
+  if (clock) {
+    // A day or more of times without dates: the first and the last.
+    const labels = new Map();
+    const first = ms.findIndex((t) => t !== null);
+    labels.set(first + offset, String(xs[first]).slice(0, 5));
+    return { labels, unit: "ends" };
+  }
+  // Days and more: the first point of each day, labelled like a date axis.
+  let prevDay = null;
+  const days = ms.map((t) => {
+    if (t === null) return null;
+    const dd = new Date(t).toISOString().slice(0, 10);
+    if (dd === prevDay) return null;
+    prevDay = dd;
+    return dd;
+  });
+  const t = dateTicks(days, width, charWidth);
+  if (!t) return null;
+  const labels = new Map();
+  for (const [i, text] of t.labels) labels.set(i + offset, text);
+  return { labels, unit: t.unit };
+}
+
+// ---- zoom ---------------------------------------------------------------------
+
+/**
+ * A zoom window [lo, hi] kept inside [min, max] and at least `least` wide (moved, not squeezed, when it would
+ * leave the range). Returns {lo, hi}.
+ */
+export function clampWindow(lo, hi, min, max, least) {
+  const full = max - min;
+  let span = Math.min(full, Math.max(least, hi - lo));
+  let a = lo;
+  if (hi - lo < span) a = lo - (span - (hi - lo)) / 2;
+  if (a < min) a = min;
+  if (a + span > max) a = max - span;
+  if (!(span > 0)) span = full;
+  return { lo: a, hi: a + span };
+}
+
+/** The window zoomed by `factor` (below 1: in) around `at`, which stays where it is on the screen. */
+export function zoomWindow(win, at, factor, bounds, least) {
+  const span = win.hi - win.lo;
+  const next = Math.max(least, Math.min(bounds.max - bounds.min, span * factor));
+  const share = span > 0 ? Math.min(1, Math.max(0, (at - win.lo) / span)) : 0.5;
+  const lo = at - share * next;
+  return clampWindow(lo, lo + next, bounds.min, bounds.max, least);
+}
+
+/** The window moved by `delta` (in axis units), stopping at the ends. */
+export function panWindow(win, delta, bounds) {
+  const span = win.hi - win.lo;
+  let lo = win.lo + delta;
+  lo = Math.max(bounds.min, Math.min(bounds.max - span, lo));
+  return { lo, hi: lo + span };
+}
+
+/** True when the window shows the whole range (within a hair). */
+export function isWhole(win, bounds) {
+  const eps = (bounds.max - bounds.min) * 1e-6;
+  return win.lo <= bounds.min + eps && win.hi >= bounds.max - eps;
+}

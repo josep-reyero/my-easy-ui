@@ -440,7 +440,7 @@ def test_list_and_load_published(built_app):
     publish.publish(cfg)
     listing = publish.list_published(cfg)
     assert listing[1] == {"slug": "overview", "title": "Overview",
-                          "description": "Daily movement at a glance (synthetic demo data)."}
+                          "description": "Daily movement at a glance (synthetic demo data).", "menu": True}
     compiled = publish.load_published(cfg, "overview", today=dt.date(2026, 5, 1))
     composed = compose.compose(cfg).get("overview").dashboard
     assert compiled == spec.compile_dashboard(composed, today=dt.date(2026, 5, 1))

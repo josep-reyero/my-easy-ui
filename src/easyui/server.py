@@ -66,7 +66,7 @@ Passkeys work on ``http://localhost:PORT`` and over HTTPS. The RP ID and the ori
 answer may come from are the server's configured origins (``--origin``; see ``easyui.security``),
 never taken from the request; each saved passkey keeps the RP ID it was made with.
 ``POST /api/logout``          ``{signed_in: false}``; the session is removed.
-``GET /api/dashboards``       ``[{slug, title, description}]`` (published dashboards only), in the order of
+``GET /api/dashboards``       ``[{slug, title, description, menu}]`` (published dashboards only), in the order of
                               ``[ui] dashboards`` in project.toml, then the others by name.
 ``GET /api/dashboards/{slug}`` the compiled dashboard (no SQL).
 ``POST /api/query``           ``{dashboard, queries: [names], params}`` ->
@@ -924,7 +924,8 @@ async def api_dashboards(request: Request) -> Response:
     require_session(request)
     st = _state(request)
     items = order_dashboards(await run_in_threadpool(st.source.list), st.config.dashboards)
-    return JSONResponse([{"slug": d["slug"], "title": d.get("title"), "description": d.get("description")} for d in items])
+    return JSONResponse([{"slug": d["slug"], "title": d.get("title"), "description": d.get("description"),
+                          "menu": d.get("menu", True) is not False} for d in items])
 
 
 def order_dashboards(items: list[dict[str, Any]], order: tuple[str, ...] | list[str]) -> list[dict[str, Any]]:

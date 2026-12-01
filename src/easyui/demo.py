@@ -17,6 +17,8 @@ read through the views ``days`` and ``activities``.
     DIR/app/project.toml                            the project ([project], [tables], [views], [ui])
     DIR/app/apps/<name>_moves/app.toml              the moves app, and dashboards/overview-moves.yaml
     DIR/app/apps/<name>_sleep/app.toml              the sleep app, dashboards/overview-sleep.yaml, styles/sleep.css
+    DIR/app/apps/<name>_moves/dashboards/activity.yaml  one activity in detail (heart rate second by second,
+                                                    time in each zone), opened from a row of activities
     DIR/app/ui/dashboards/*.yaml                    two dashboards (overview, activities)
     DIR/app/ui/fixtures/demo.sqlite                 the made-up data, for easy-ui preview
     DIR/data/<name>/<name>.sqlite                   the same data where easy-ui looks for it with MES_DATA_HOME=DIR/data
@@ -26,11 +28,14 @@ and prints the next steps. It refuses to write into a folder that is not empty.
 Public API
 ----------
 ``DEMO_APP_TOML`` (``DEMO_PROJECT_TOML``), ``OVERVIEW_YAML``, ``ACTIVITIES_YAML``, ``DEMO_TABLES``,
-``MOVES_APP_TOML``, ``SLEEP_APP_TOML``, ``MOVES_SECTIONS_YAML``, ``SLEEP_SECTIONS_YAML``, ``SLEEP_CSS``
+``MOVES_APP_TOML``, ``SLEEP_APP_TOML``, ``MOVES_SECTIONS_YAML``, ``SLEEP_SECTIONS_YAML``, ``SLEEP_CSS``,
+``MOVES_DETAIL_TOML``, ``ACTIVITY_YAML``, ``ACTIVITIES_LINKED_YAML`` (the detail page: written by ``easy-ui demo``,
+and by ``write_demo(..., detail=True)``)
 ``schema_sql(project, app_names) -> str``   the shared database's schema script (contract 4.3) for a parsed
     project.toml; my-easy-software owns the real one (``mes db schema --sql``), this one makes test data.
-``make_demo_db(path, *, name="demo") -> Path``
-``write_demo(base, *, name="demo", dashboards=True, fixture=False) -> dict``
+``make_demo_db(path, *, name="demo", detail=False) -> Path``  with ``detail``, heart rate every 5 seconds of
+    each activity in ``moves_samples``
+``write_demo(base, *, name="demo", dashboards=True, fixture=False, detail=False) -> dict``
 ``register(subparsers)``  the ``demo`` command.
 """
 
@@ -95,6 +100,107 @@ writes = ["days", "activities"]
 
 [ui.contributes.overview]
 sections = "dashboards/overview-moves.yaml"
+"""
+
+# The moves app with its detail page: its own table of samples and one dashboard, opened by links only.
+MOVES_DETAIL_TOML = """\
+# A demo app: only what easy-ui reads. With my-easy-software an app also has a program (cli or command).
+[app]
+name = "{name}-moves"
+title = "Moves"
+command = "{name}-moves"
+
+[data]
+writes = ["days", "activities"]
+tables = ["moves_samples"]
+
+[ui]
+dashboards = ["activity"]                    # dashboards/activity.yaml: one activity in detail
+tables = ["moves_samples"]                   # dashboards may read this table of the app
+
+[ui.contributes.overview]
+sections = "dashboards/overview-moves.yaml"
+"""
+
+ACTIVITY_YAML = """\
+spec: easy-ui/v1
+title: Activity
+description: One activity in detail (synthetic demo data). Open one from the list of activities.
+menu: false                  # opened from a row of Activities, not from the menu
+back: activities
+params:
+  activity:
+    type: id
+    kind: integer
+    label: Activity
+    choices: activity_list
+queries:
+  activity_list:             # the recent ones, and the one shown (so it is always in the list)
+    sql: |
+      SELECT id, day || ' · ' || kind AS label FROM activities
+      WHERE id = :activity OR id IN (SELECT id FROM activities ORDER BY start DESC LIMIT 30)
+      ORDER BY start DESC
+  summary:
+    sql: |
+      SELECT a.kind, a.start, a.distance_m, a.duration_s, a.avg_hr,
+             (SELECT max(hr) FROM moves_samples WHERE activity_id = a.id) AS max_hr
+      FROM activities a WHERE a.id = :activity
+  heart:
+    sql: |
+      SELECT at, hr AS "Heart rate", avg(hr) OVER () AS average
+      FROM moves_samples WHERE activity_id = :activity ORDER BY at
+  zones:
+    sql: |
+      WITH zone(n, name, lo, hi) AS (
+        VALUES (1, 'Zone 1', 0, 114), (2, 'Zone 2', 114, 133), (3, 'Zone 3', 133, 152),
+               (4, 'Zone 4', 152, 171), (5, 'Zone 5', 171, 999)
+      )
+      SELECT z.name AS zone, count(s.hr) * 5 AS "Time"
+      FROM zone z LEFT JOIN moves_samples s
+        ON s.activity_id = :activity AND s.hr >= z.lo AND s.hr < z.hi
+      GROUP BY z.n ORDER BY z.n
+layout:
+  - - type: controls
+  - - type: stat
+      title: Kind
+      query: summary
+      value: kind
+    - type: stat
+      title: Started
+      query: summary
+      value: start
+      format: datetime
+    - type: stat
+      title: Distance
+      query: summary
+      value: distance_m
+      format: distance
+    - type: stat
+      title: Time
+      query: summary
+      value: duration_s
+      format: duration
+    - type: stat
+      title: Heart rate
+      query: summary
+      value: avg_hr
+      format: integer
+      hint: On average.
+  - - type: line
+      title: Heart rate
+      query: heart
+      x: at
+      y: Heart rate
+      unit: bpm
+      format: integer
+      reference: {column: average, label: Average}
+  - - type: bar
+      title: Time in each heart rate zone
+      query: zones
+      x: zone
+      y: Time
+      format: duration
+      colors_by: zone
 """
 
 SLEEP_APP_TOML = """\
@@ -341,6 +447,15 @@ layout:
 """
 
 
+# Activities with each row opening that activity's detail page (the moves app's dashboard "activity").
+ACTIVITIES_LINKED_YAML = ACTIVITIES_YAML.replace(
+    "      SELECT day, kind, distance_m, duration_s,\n",
+    "      SELECT id, day, kind, distance_m, duration_s,\n",
+).replace(
+    "      limit: 50\n",
+    "      limit: 50\n      row_link: {dashboard: activity, set: {activity: id}}\n",
+)
+
 _TYPES = {"text": "TEXT", "integer": "INTEGER", "real": "REAL", "number": "", "boolean": "INTEGER", "json": "TEXT"}
 
 
@@ -399,8 +514,9 @@ def schema_sql(project: dict[str, Any], app_names: list[str] | tuple[str, ...]) 
     return "\n".join(out) + "\n"
 
 
-def make_demo_db(path: Path, *, name: str = "demo") -> Path:
-    """The demo's shared database: the rows of both apps, an app table, and a table no dashboard may read."""
+def make_demo_db(path: Path, *, name: str = "demo", detail: bool = False) -> Path:
+    """The demo's shared database: the rows of both apps, an app table, and a table no dashboard may read
+    (with ``detail``, also the moves app's heart rate samples)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     project = tomllib.loads(DEMO_APP_TOML.format(name=name, module=name.replace("-", "_")))
     moves, sleep = f"{name}-moves", f"{name}-sleep"
@@ -436,10 +552,28 @@ def make_demo_db(path: Path, *, name: str = "demo") -> Path:
                      round(dur * speeds[kind], 1), dur, rng.randint(105, 165)),
                 )
         conn.executemany("INSERT INTO private_notes (note) VALUES (?)", [("not for dashboards",), ("synthetic secret",)])
+        if detail:
+            _add_samples(conn)
         conn.commit()
     finally:
         conn.close()
     return path
+
+
+def _add_samples(conn: sqlite3.Connection) -> None:
+    """Heart rate every 5 seconds of each activity: a warm-up, then a wandering effort around its average."""
+    rng = random.Random(23)
+    conn.execute("CREATE TABLE moves_samples (activity_id INTEGER, at TEXT, hr INTEGER, PRIMARY KEY (activity_id, at))")
+    rows = conn.execute('SELECT id, start, duration_s, avg_hr FROM "activities__rows" ORDER BY id').fetchall()
+    for act_id, start, duration, avg_hr in rows:
+        t0 = dt.datetime.fromisoformat(start)
+        hr = 85.0
+        out = []
+        for k in range(0, duration // 5 + 1):
+            target = avg_hr + 12 * (rng.random() - 0.5) if k * 5 > 300 else 85 + (avg_hr - 85) * k * 5 / 300
+            hr += (target - hr) * 0.08 + rng.gauss(0, 1.6)
+            out.append((act_id, (t0 + dt.timedelta(seconds=5 * k)).strftime("%Y-%m-%d %H:%M:%S"), round(hr)))
+        conn.executemany("INSERT INTO moves_samples VALUES (?, ?, ?)", out)
 
 
 def _write(path: Path, text: str) -> None:
@@ -447,7 +581,8 @@ def _write(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
-def write_demo(base: Path, *, name: str = "demo", dashboards: bool = True, fixture: bool = False) -> dict[str, Any]:
+def write_demo(base: Path, *, name: str = "demo", dashboards: bool = True, fixture: bool = False,
+               detail: bool = False) -> dict[str, Any]:
     app_dir = base / "app"
     data_home = base / "data"
     state_home = base / "state"
@@ -457,18 +592,21 @@ def write_demo(base: Path, *, name: str = "demo", dashboards: bool = True, fixtu
     moves = app_dir / "apps" / f"{module}_moves"
     sleep = app_dir / "apps" / f"{module}_sleep"
     _write(moves / "__init__.py", "")
-    _write(moves / "app.toml", MOVES_APP_TOML.format(name=name))
+    _write(moves / "app.toml", (MOVES_DETAIL_TOML if detail else MOVES_APP_TOML).format(name=name))
     _write(moves / "dashboards" / "overview-moves.yaml", MOVES_SECTIONS_YAML)
+    if detail:
+        _write(moves / "dashboards" / "activity.yaml", ACTIVITY_YAML)
     _write(sleep / "__init__.py", "")
     _write(sleep / "app.toml", SLEEP_APP_TOML.format(name=name))
     _write(sleep / "dashboards" / "overview-sleep.yaml", SLEEP_SECTIONS_YAML)
     _write(sleep / "styles" / "sleep.css", SLEEP_CSS)
-    db = make_demo_db(data_home / name / f"{name}.sqlite", name=name)
+    db = make_demo_db(data_home / name / f"{name}.sqlite", name=name, detail=detail)
     if dashboards:
         (app_dir / "ui" / "dashboards" / "overview.yaml").write_text(OVERVIEW_YAML, encoding="utf-8")
-        (app_dir / "ui" / "dashboards" / "activities.yaml").write_text(ACTIVITIES_YAML, encoding="utf-8")
+        (app_dir / "ui" / "dashboards" / "activities.yaml").write_text(
+            ACTIVITIES_LINKED_YAML if detail else ACTIVITIES_YAML, encoding="utf-8")
     if fixture:
-        make_demo_db(app_dir / "ui" / "fixtures" / "demo.sqlite", name=name)
+        make_demo_db(app_dir / "ui" / "fixtures" / "demo.sqlite", name=name, detail=detail)
     return {"app_dir": app_dir, "data_home": data_home, "state_home": state_home, "db": db}
 
 
@@ -483,11 +621,12 @@ def _cmd_demo(args: argparse.Namespace) -> Any:
             hint="Pick a new folder, for example: easy-ui demo ./easy-ui-demo",
             code="not_empty",
         )
-    made = write_demo(base, fixture=True)
+    made = write_demo(base, fixture=True, detail=True)
     app, data, state = made["app_dir"], made["data_home"], made["state_home"]
     text = "\n".join([
         f"Wrote a demo project with made-up data in {base}: two apps (moves and sleep) add their sections to the "
-        "overview dashboard, and the sleep app brings its own stylesheet for them.",
+        "overview dashboard, the sleep app brings its own stylesheet for them, and the moves app a page that "
+        "shows one activity in detail (click a row of Activities).",
         "Look at it straight away (no password, nothing published):",
         f"  cd {app} && easy-ui preview",
         "Or try the whole journey, with the demo's own data and state folders:",

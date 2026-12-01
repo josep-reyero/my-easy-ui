@@ -3,7 +3,8 @@
 //
 //   #/            the first dashboard (in the project's [ui] dashboards order): the landing page
 //   #/all         the list of dashboards, with their descriptions
-//   #/d/<slug>    one dashboard; non-default control values follow as ?name=value
+//   #/d/<slug>    one dashboard; non-default control values follow as ?name=value (a page opened by a table's
+//                 link carries the values it was opened with, such as #/d/workout?activity=123)
 //   #/sign-in     sign-in settings: passkeys, the password switch, recovery codes
 
 import { h, fill, routeLink, icon } from "./dom.js";
@@ -33,7 +34,36 @@ const state = {
   ways: null,
   offerPasskey: false,
   exported: null, // {made, encrypted} in a static export (easy-ui export)
+  previous: null, // {slug, hash}: the dashboard shown before this one (for a back link)
 };
+
+/** The dashboards the menu lists (a dashboard with menu: false is opened by links only). */
+function listed() {
+  return state.dashboards.filter((d) => d.menu !== false);
+}
+
+function titleOf(slug) {
+  const d = state.dashboards.find((x) => x.slug === slug);
+  return d ? d.title || d.slug : slug;
+}
+
+/**
+ * Where a page opened by links goes back to: the dashboard it names with back:, or else the one it was opened
+ * from, or else the first one in the menu. The page it came from keeps its control values.
+ */
+function backFor(spec) {
+  const prev = state.previous && state.previous.slug !== spec.slug ? state.previous : null;
+  const known = (slug) => state.dashboards.some((d) => d.slug === slug);
+  let slug = spec.back && known(spec.back) ? spec.back : null;
+  if (!slug && prev && known(prev.slug)) slug = prev.slug;
+  if (!slug) {
+    const first = listed()[0];
+    slug = first ? first.slug : null;
+  }
+  if (!slug) return null;
+  const href = prev && prev.slug === slug ? prev.hash : `#/d/${slug}`;
+  return { href, title: titleOf(slug) };
+}
 
 // ---- small views ----------------------------------------------------------
 
@@ -95,13 +125,14 @@ function buildShell() {
 
 function renderNav() {
   const { nav } = state.shell;
-  if (state.dashboards.length < 2) {
+  const menu = listed();
+  if (menu.length < 2) {
     fill(nav);
     nav.hidden = true;
     return;
   }
   nav.hidden = false;
-  const items = state.dashboards.map((d) => {
+  const items = menu.map((d) => {
     const current = d.slug === state.slug;
     const link = routeLink(`#/d/${d.slug}`, d.title || d.slug, {
       class: "nav-link",
@@ -112,7 +143,7 @@ function renderNav() {
   const onList = parseHash().name === "list";
   // With a handful of pages the menu already shows them all; the list page earns a link only when
   // there are many (it stays reachable at #/all either way).
-  if (state.dashboards.length > 6 || onList) {
+  if (menu.length > 6 || onList) {
     items.push(h("li", null, routeLink("#/all", "All", {
       class: "nav-link nav-all",
       attrs: { "aria-current": onList ? "page" : null, "aria-label": "All dashboards, with what each shows" },
@@ -181,7 +212,7 @@ function watchNav() {
 function renderHome() {
   const title = state.app.title || state.app.name;
   document.title = title;
-  if (!state.dashboards.length) {
+  if (!listed().length) {
     fill(state.shell.main, message(
       "No dashboards yet",
       "Dashboards appear here once they are published. Your agent can make one and publish it with easy-ui publish.",
@@ -190,7 +221,7 @@ function renderHome() {
   }
   fill(state.shell.main, h("div", { class: "home" }, [
     h("h1", { class: "home-title", text: "Dashboards" }),
-    h("ul", { class: "home-list" }, state.dashboards.map((d) => h("li", null,
+    h("ul", { class: "home-list" }, listed().map((d) => h("li", null,
       routeLink(`#/d/${d.slug}`, [
         h("span", { class: "home-item-title", text: d.title || d.slug }),
         d.description ? h("span", { class: "home-item-desc", text: d.description }) : null,
@@ -261,13 +292,18 @@ async function route() {
   }
   const r = parseHash();
   if (r.name === "dashboard" && r.slug === state.slug && state.view) {
-    return; // our own address update (control values)
+    // The same dashboard with other values (a link from one of its rows, back or forward): show those.
+    if (typeof state.view.applyAddress === "function") state.view.applyAddress(r.query);
+    return;
   }
+  // Remember the page being left, with its control values, for the back link of a page opened from it.
+  if (state.slug && state.view && state.view.spec) state.previous = { slug: state.slug, hash: `#/d/${state.slug}${state.view.search()}` };
   leaveView();
   delete document.body.dataset.loaded;
   if (r.name === "home" && state.dashboards.length) {
     // Start on the first dashboard (the app's chosen order); the list is one click away in the menu.
-    window.location.replace(`#/d/${state.dashboards[0].slug}`);
+    const first = listed()[0] || state.dashboards[0];
+    window.location.replace(`#/d/${first.slug}`);
     return;
   }
   if (r.name === "home" || r.name === "list") {
@@ -323,6 +359,8 @@ async function route() {
     initial: r.query,
     project: state.app.name,
     stylesheets: projectStylesheets(),
+    back: spec && spec.menu === false ? backFor(spec) : null,
+    titleOf,
     onLoaded: async (outcome) => {
       // Only a load that worked moves "Checked"; a failed one says so instead of looking fresh.
       if (outcome === "ok") state.updatedAt = new Date();

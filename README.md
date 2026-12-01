@@ -11,7 +11,9 @@ server process serves one project.
 Dashboards are **disposable views**. Your data stays where it is, in your project. A dashboard is a
 short YAML file that says which data to read (a few named, read-only SQL queries) and how to show
 it (rows of fixed components: numbers, line, area and bar charts, timelines, tables, text and controls).
-It contains no JavaScript, HTML or CSS.
+It contains no JavaScript, HTML or CSS. Every chart can be zoomed for a closer look (drag across it,
+pinch, or Ctrl/Cmd and the scroll wheel), and a table's rows can open a page about one thing: click
+a workout to see its heart rate second by second and the time in each zone.
 
 Because a dashboard is only a description, you or your AI agent can reshape it whenever your
 questions change: add a chart, drop a table, start a new page for this month's goal. There is
@@ -26,7 +28,9 @@ allowed, the closest match), and the server re-checks everything before it shows
   time and size limit, and never runs SQL stored in the file (indexes are made again from their
   column lists). When the list of tables grows, `data build` and `publish` say so.
 - The server only runs queries that are written in a published dashboard. The browser sends a
-  query's name and the control values, never SQL.
+  query's name and the control values, never SQL. A value that comes from the address, such as the
+  workout a row's link opens, is checked like every control value (its kind, length and
+  characters, and that it is one the dashboard lists) and only ever bound as a parameter.
 - Queries run in a sandbox: read-only and immutable file, one `SELECT` only, no `ATTACH`, no
   `PRAGMA`, no writes, no extension or file functions, values always bound as parameters, a time
   limit, a row limit and a size limit, and small limits on one value (200 KB), on memory (64 MB)
@@ -50,8 +54,10 @@ easy-ui preview                    # prints a link; open it in a browser on this
 ```
 
 The demo project has two tiny apps in `apps/`: `demo_moves` adds a "Distance by kind" section to
-the project's overview (after the row the overview marks `- anchor: movement`), and `demo_sleep`
-adds a sleep section at its end, with a stylesheet of its own that only touches that section.
+the project's overview (after the row the overview marks `- anchor: movement`) and brings a page
+for one activity (its heart rate every five seconds and the time in each heart rate zone), which
+each row of Activities opens and which stays out of the menu; `demo_sleep` adds a sleep section at
+the overview's end, with a stylesheet of its own that only touches that section.
 The preview shows the dashboards straight from the project's and the apps' files, with no
 password and nothing published. Edit a dashboard file and save it: the open page shows the change within a couple of
 seconds, or lists what to fix. `easy-ui demo` also prints the commands for the whole journey
@@ -149,6 +155,24 @@ times in all, before it stops with exit code 2. An agent looks at pages
 with `easy-ui preview`, whose link works once (it then prints a new one for the next browser),
 or takes a picture with `easy-ui screenshot`. Automated tests set a made-up password with the
 library function `easyui.auth.set_password(state.auth, "...")`.
+
+**Pages for one thing.** A table's rows can each open another dashboard with values from the
+row, such as one workout's details. The detail page takes the value as an `id` control, stays out
+of the menu and shows a link back:
+
+```yaml
+# in workouts.yaml, on the table of workouts
+row_link: {dashboard: workout, set: {activity: activity_id}}
+
+# workout.yaml
+menu: false
+params:
+  activity: {type: id, kind: integer, label: Workout, choices: recent_workouts}
+```
+
+The address (`#/d/workout?activity=123`) works with back, reload and new tabs; a page opened
+without a workout, or with one that is not there, says so and offers its list. See
+[docs/SPEC.md](docs/SPEC.md#pages-for-one-thing).
 
 **Restyling.** The look of the dashboards is the project's to change, with three kinds of
 files in `ui/`: a theme file (`ui/theme.yaml`: colours for light and dark, fonts, sizes, corners,
@@ -316,11 +340,14 @@ be installed outside `/var/lib/mes` and outside home folders (for example `/usr/
 
 v1. Everything above works: the dashboard format and its checks, the data copy, the query
 sandbox, publishing with versions and rollback, the server with passkeys, password and recovery
-codes, the browser page, themes and project stylesheets, the preview, static exports, pictures, the systemd files, and
+codes, the browser page, chart zoom, pages for one thing opened from a table's rows, themes and
+project stylesheets, the preview, static exports, pictures, the systemd files, and
 dashboards, sections and looks contributed by a project's apps. Known
 limits: formatting is English-style only (`1,234.5`, `14 Mar 2026`); charts space points evenly
 (one per row; missing days and weeks of a regular daily or weekly series become gaps), which
-suits daily and weekly series; a browser that has never signed in can be
+suits daily and weekly series and samples taken at a steady rate; a zoom belongs to the open page
+(the address keeps the control values, not the zoom); a shared copy has no links between its
+dashboards; a browser that has never signed in can be
 kept from signing in *with the password* by someone on the private network who keeps sending
 wrong passwords (passkeys and recovery codes are not affected); passkeys need `localhost` or
 HTTPS and work only on the configured web addresses; a shared copy shows one set of control values. Tested with Chromium; not yet with Safari

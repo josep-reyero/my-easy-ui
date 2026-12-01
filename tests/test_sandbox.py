@@ -279,9 +279,13 @@ def test_runaway_rows_are_truncated(bundle_path):
     assert len(r.rows) == 100 and r.truncated and r.truncated_reason == "rows"
 
 
-def test_default_row_limit_is_5000(bundle_path):
+def test_default_row_limit_is_20000(bundle_path):
+    # A 3-hour workout second by second (10,800 rows) arrives whole; the size limit stays the guard.
     r = run_query(bundle_path, "WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r) SELECT n FROM r")
-    assert len(r.rows) == 5000 and r.truncated
+    assert len(r.rows) == 20_000 and r.truncated
+    r = run_query(bundle_path, "WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 10800) "
+                  "SELECT n, n * 0.5 AS a, n * 2 AS b FROM r")
+    assert len(r.rows) == 10_800 and not r.truncated
 
 
 def test_result_size_limit(bundle_path):

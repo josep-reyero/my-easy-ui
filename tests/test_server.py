@@ -232,7 +232,7 @@ def test_sign_in_and_use_the_api(signed_in):
     assert signed_in.get("/api/session").json()["signed_in"] is True
     items = signed_in.get("/api/dashboards").json()
     assert {d["slug"] for d in items} == {"overview", "activities"}
-    assert all(set(d) == {"slug", "title", "description"} for d in items)
+    assert all(set(d) == {"slug", "title", "description", "menu"} for d in items)
     r = query(signed_in, {"dashboard": "overview", "queries": ["totals", "daily"], "params": {"since": "2026-04-01"}})
     assert r.status_code == 200
     res = r.json()["results"]

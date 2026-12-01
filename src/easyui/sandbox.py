@@ -41,7 +41,7 @@ is not stopped by it. That is why the server, ``validate``, ``publish`` and
 
 Public API
 ----------
-``Limits(timeout_s=2.0, max_rows=5000, max_bytes=5_000_000)`` (frozen dataclass)
+``Limits(timeout_s=2.0, max_rows=20_000, max_bytes=5_000_000)`` (frozen dataclass)
 ``DEFAULT_LIMITS``
 ``DENIED_FUNCTIONS``, ``SAFE_TABLE_FUNCTIONS``, ``PARAM_NAME_RE``
 ``SqlScan`` (dataclass): ``params`` (names in first-use order), ``keyword``
@@ -174,7 +174,7 @@ _WRITE_ACTIONS = {"INSERT", "UPDATE", "DELETE"}
 @dataclass(frozen=True)
 class Limits:
     timeout_s: float = 2.0
-    max_rows: int = 5000
+    max_rows: int = 20_000  # a 3-hour workout second by second fits; the size limit stays the guard
     max_bytes: int = 5_000_000
 
 

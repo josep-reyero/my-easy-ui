@@ -10,7 +10,7 @@
 // that list problems are drawn there with easy-ui's stylesheet only. The tree
 // stays hidden until its stylesheets have loaded, so nothing flashes unstyled.
 
-import { h, fill } from "./dom.js";
+import { h, fill, routeLink, icon } from "./dom.js";
 import { api, describe } from "./api.js";
 import { Stat, Table, TextBlock, Controls, componentProps, APP_NAME } from "./components.js";
 import { Chart } from "./charts.js";
@@ -18,6 +18,7 @@ import { Timeline } from "./timeline.js";
 import { columnsFor } from "./rows.js";
 import { applyOverrides, isDark, onThemeChange } from "./theme.js";
 import { builtinStylesheet, makeStylesheet } from "./look.js";
+import { idText, linkHref } from "./links.js";
 
 // The narrowest a component may be before its row puts fewer side by side (rem).
 const BASIS = { stat: 8.5, line: 19, area: 19, bar: 19, timeline: 19, table: 24, text: 18 };
@@ -49,6 +50,8 @@ function coerce(def, raw) {
       return validDay(raw) ? raw : undefined;
     case "text":
       return raw.slice(0, def.max_length || 200);
+    case "id":
+      return raw === "" ? null : idText(def, raw);
     default:
       return undefined;
   }
@@ -73,8 +76,10 @@ export class DashboardView {
    * {spec, initial, onLoaded(outcome), project, stylesheets}: stylesheets are the addresses of the project's
    * stylesheets (left out for easy-ui's own pages that list problems).
    */
-  constructor({ spec, initial, onLoaded, project = "", stylesheets = [] }) {
+  constructor({ spec, initial, onLoaded, project = "", stylesheets = [], back = null, titleOf = null }) {
     this.onLoaded = onLoaded || (() => {});
+    this.back = back; // {href, title}: where the back link of a page opened by links goes
+    this.titleOf = titleOf || ((slug) => slug);
     this.seq = 0;
     this.latest = new Map();
     this.listeners = new Set();
@@ -86,9 +91,14 @@ export class DashboardView {
     this.rowsEl = h("div", { class: "rows" });
     this.titleEl = h("h1", { class: "dash-title eui-dashboard-title" });
     this.descEl = h("p", { class: "dash-desc eui-dashboard-description" });
+    this.backEl = h("p", { class: "dash-back eui-back", hidden: true });
+    // The page asks for one thing to show (an id) when none is chosen, or the one in the address is not there.
+    this.notice = h("div", { class: "pick-notice eui-pick", attrs: { role: "status" }, hidden: true });
     this.article = h("article", { class: "dash eui-dashboard" }, [
+      this.backEl,
       h("header", { class: "dash-head" }, [h("div", { class: "dash-heading" }, [this.titleEl, this.descEl]), this.status]),
       this.banner,
+      this.notice,
       this.rowsEl,
     ]);
     // The dashboard's own document tree, inside a frame that keeps it in its box.
@@ -173,11 +183,19 @@ export class DashboardView {
     if (spec.fixed) initial = null;
     this.paramDefs = new Map((spec.params || []).map((p) => [p.name, p]));
     const old = this.params || new Map();
+    const oldMissing = this.notFound || new Set();
     this.params = new Map();
+    this.notFound = new Set(); // id params whose value in the address is not one there is
     for (const [name, def] of this.paramDefs) {
       let value;
-      if (initial && initial.has(name)) value = coerce(def, initial.get(name));
-      if (value === undefined && old.has(name)) value = coerce(def, String(old.get(name)));
+      if (initial && initial.has(name)) {
+        value = coerce(def, initial.get(name));
+        if (def.type === "id" && value === undefined) this.notFound.add(name);
+      }
+      if (value === undefined && !this.notFound.has(name) && old.has(name) && old.get(name) !== null) {
+        value = coerce(def, String(old.get(name)));
+        if (def.type === "id" && oldMissing.has(name)) this.notFound.add(name);
+      }
       this.params.set(name, value === undefined ? def.default : value);
     }
     this.controlled = new Set();
@@ -190,20 +208,41 @@ export class DashboardView {
     return Object.fromEntries(this.params);
   }
 
+  /** Whether a setting differs from its default (the thing shown, an id, is not a setting to reset). */
   paramsDiffer() {
-    for (const [name, def] of this.paramDefs) if (this.params.get(name) !== def.default) return true;
+    for (const [name, def] of this.paramDefs) if (def.type !== "id" && this.params.get(name) !== def.default) return true;
     return false;
   }
 
-  /** The non-default values, for the address bar. */
+  /** The non-default values, for the address bar (an id that was not found stays, so a reload says so again). */
   search() {
     const q = new URLSearchParams();
     for (const [name, def] of this.paramDefs) {
       const v = this.params.get(name);
-      if (v !== def.default) q.set(name, String(v));
+      if (def.type === "id" && v === null && this.notFound.has(name) && this.addressIds && this.addressIds.has(name)) {
+        q.set(name, this.addressIds.get(name));
+      } else if (v !== def.default && v !== null) q.set(name, String(v));
     }
     const s = q.toString();
     return s ? `?${s}` : "";
+  }
+
+  /** The id params without a value to show: none chosen, or not found. */
+  missingIds() {
+    const out = [];
+    for (const [name, def] of this.paramDefs) if (def.type === "id" && this.params.get(name) === null) out.push(name);
+    return out;
+  }
+
+  /** A query that needs an id that is missing is not run, and its components wait out of sight. */
+  waitsForId(q, missing = this.missingIds()) {
+    const used = (this.spec.queries && this.spec.queries[q] && this.spec.queries[q].params) || [];
+    return used.some((n) => missing.includes(n) && !this.isChoicesOf(q, n));
+  }
+
+  isChoicesOf(q, name) {
+    const def = this.paramDefs.get(name);
+    return Boolean(def && def.type === "id" && def.choices === q);
   }
 
   writeAddress() {
@@ -213,6 +252,8 @@ export class DashboardView {
 
   get ctx() {
     return {
+      linkHref: (link, columns, row) => (this.spec.fixed ? null : linkHref(link, columns, row)),
+      titleOf: (slug) => this.titleOf(slug),
       fixed: this.spec.fixed === "picture" ? "picture" : Boolean(this.spec.fixed),
       params: this.params,
       paramDefs: this.paramDefs,
@@ -235,12 +276,35 @@ export class DashboardView {
   setParam(name, value) {
     if (!this.paramDefs.has(name) || this.params.get(name) === value) return;
     this.params.set(name, value);
+    if (this.notFound.delete(name) && this.addressIds) this.addressIds.delete(name);
     this.paramsChanged([name]);
+  }
+
+  /** The address changed to this same dashboard with other values (a link from one of its own rows, back, forward). */
+  applyAddress(query) {
+    const changed = [];
+    this.notFound = new Set();
+    this.addressIds = new Map();
+    for (const [name, def] of this.paramDefs) {
+      let value = query.has(name) ? coerce(def, query.get(name)) : def.default;
+      if (def.type === "id" && query.has(name)) {
+        this.addressIds.set(name, query.get(name).slice(0, 200));
+        if (value === undefined) this.notFound.add(name);
+      }
+      if (value === undefined) value = def.default;
+      if (this.params.get(name) !== value) {
+        this.params.set(name, value);
+        changed.push(name);
+      }
+    }
+    if (changed.length) this.paramsChanged(changed);
+    else this.showPick();
   }
 
   resetParams() {
     const changed = [];
     for (const [name, def] of this.paramDefs) {
+      if (def.type === "id") continue;
       if (this.params.get(name) !== def.default) {
         this.params.set(name, def.default);
         changed.push(name);
@@ -256,7 +320,52 @@ export class DashboardView {
     const affected = Object.entries(this.spec.queries || {})
       .filter(([, q]) => (q.params || []).some((p) => names.includes(p)))
       .map(([q]) => q);
+    this.showPick();
     this.run(affected);
+  }
+
+  // ---- one thing to show (id params) ---------------------------------------
+
+  /**
+   * While an id is missing (none chosen, or the one in the address is not there), the parts that show it wait
+   * out of sight and a short note says what to do: pick one from the list, or open one from another page.
+   */
+  showPick() {
+    const missing = this.missingIds();
+    for (const part of this.parts) {
+      const q = part.comp && part.comp.query;
+      if (!q) continue;
+      const waits = this.waitsForId(q, missing);
+      if (waits && !part.el.hidden) {
+        part.el.hidden = true;
+        part.waitingForId = true;
+      } else if (!waits && part.waitingForId) {
+        part.el.hidden = false;
+        part.waitingForId = false;
+      }
+    }
+    this.layoutRows(true);
+    if (!missing.length || this.isProblemPage) {
+      this.notice.hidden = true;
+      fill(this.notice);
+      return;
+    }
+    const def = this.paramDefs.get(missing[0]);
+    const label = def.label || def.name;
+    const listed = def.choices && this.controlled.has(def.name) && !this.spec.fixed;
+    const gone = this.notFound.has(def.name);
+    const title = gone ? `${label} not found` : `No ${label.toLowerCase()} chosen`;
+    const pick = listed ? `Pick one in the list “${label}”` : null;
+    const open = this.back ? `open one from ${this.back.title}` : "open one from a list on another page";
+    let hint;
+    if (gone) hint = `It may have been removed, or the link is cut short. ${pick ? `${pick}, or ${open}.` : `${open[0].toUpperCase()}${open.slice(1)}.`}`;
+    else hint = pick ? `${pick}, or ${open}.` : `${open[0].toUpperCase()}${open.slice(1)}.`;
+    fill(this.notice, [
+      h("p", { class: "pick-title", text: title }),
+      h("p", { class: "pick-hint", text: hint }),
+      this.back ? routeLink(this.back.href, [icon("back"), h("span", { text: `Back to ${this.back.title}` })], { class: "btn-quiet pick-back" }) : null,
+    ]);
+    this.notice.hidden = false;
   }
 
   // ---- layout -----------------------------------------------------------
@@ -281,6 +390,20 @@ export class DashboardView {
     this.titleEl.textContent = spec.title || spec.slug;
     this.descEl.textContent = spec.description || "";
     this.descEl.hidden = !spec.description;
+    // A page opened by links (menu: false) says where it was opened from, with a way back.
+    if (spec.menu === false && this.back && spec.fixed !== true) { // a shared copy has nowhere to go back to
+      fill(this.backEl, routeLink(this.back.href, [icon("back"), h("span", { text: `Back to ${this.back.title}` })], { class: "back-link" }));
+      this.backEl.hidden = false;
+    } else {
+      fill(this.backEl);
+      this.backEl.hidden = true;
+    }
+    this.addressIds = new Map();
+    if (initial) {
+      for (const [name, def] of this.paramDefs) {
+        if (def.type === "id" && initial.has(name)) this.addressIds.set(name, String(initial.get(name)).slice(0, 200));
+      }
+    }
 
     const ctx = this.ctx;
     const rows = (spec.layout || []).map((row, r) => {
@@ -311,6 +434,7 @@ export class DashboardView {
     }
     this.layoutRows();
     this.writeAddress();
+    this.showPick();
     if (this.consumers.size) this.run(Array.from(this.consumers.keys()));
     else queueMicrotask(() => this.loaded("ok")); // nothing to load (text only, or a page listing problems)
   }
@@ -362,6 +486,12 @@ export class DashboardView {
       case "controls":
         part = new Controls(comp, ctx);
         this.controls.push(part);
+        // The lists of its id controls are filled by their queries (choices).
+        for (const [name, list] of part.lists || []) {
+          const q = this.paramDefs.get(name).choices;
+          if (!this.consumers.has(q)) this.consumers.set(q, []);
+          this.consumers.get(q).push(list);
+        }
         break;
       default:
         part = new Unknown(comp);
@@ -390,8 +520,12 @@ export class DashboardView {
   }
 
   async run(names) {
-    const wanted = [...new Set(names)].filter((n) => this.consumers.has(n));
-    if (!wanted.length) return;
+    const missing = this.missingIds();
+    const wanted = [...new Set(names)].filter((n) => this.consumers.has(n) && !this.waitsForId(n, missing));
+    if (!wanted.length) {
+      queueMicrotask(() => this.loaded("ok"));
+      return;
+    }
     const seq = ++this.seq;
     for (const n of wanted) {
       this.latest.set(n, seq);
@@ -403,6 +537,16 @@ export class DashboardView {
     try {
       const data = await api.query(this.spec.slug, wanted, this.paramsObject());
       const results = (data && data.results) || {};
+      // An id the server does not know (not among its choices): "not found", and its parts wait.
+      const unknown = data && Array.isArray(data.unknown) ? data.unknown.filter((n) => this.paramDefs.has(n)) : [];
+      if (unknown.length && wanted.every(current)) {
+        for (const n of unknown) {
+          this.params.set(n, null);
+          this.notFound.add(n);
+        }
+        for (const fn of this.listeners) fn();
+        this.showPick();
+      }
       for (const n of wanted) {
         if (!current(n)) continue;
         const res = results[n];

@@ -132,7 +132,8 @@ ASSETS = ("style.css", "icon.svg")
 SINGLE_MARKER = "<!-- easy-ui export (single file) -->"
 # Keys of the payload that only say how something is drawn, never what is shown.
 _STRUCTURE = frozenset({"picture", "fixed", "id", "type", "format", "delta_format", "better", "stacked",
-                        "readout", "phone", "spec", "t", "level", "truncated", "encrypted"})
+                        "readout", "phone", "spec", "t", "level", "truncated", "encrypted", "zoom", "menu", "back",
+                        "kind", "choices", "row_link", "link"})
 VENDOR = ("echarts.min.js", "echarts.LICENSE.txt", "echarts.NOTICE.txt")
 
 
@@ -344,6 +345,18 @@ def _needs(compiled: dict[str, Any]) -> dict[str, tuple[set[str] | None, int | N
     return need
 
 
+def _drop_links(compiled: dict[str, Any]) -> None:
+    """A copy holds one set of control values per dashboard, so a row cannot open another one's details: tables
+    lose their links (and the columns only a link used stay out of the copy)."""
+    for row in compiled.get("layout") or []:
+        for comp in row:
+            if comp.get("type") != "table":
+                continue
+            comp["row_link"] = None
+            for c in comp.get("columns") or []:
+                c["link"] = None
+
+
 def _project(result: dict[str, Any], cols: set[str] | None, rows: int | None) -> dict[str, Any]:
     keep = [i for i, c in enumerate(result["columns"]) if cols is None or c in cols]
     picked = result["rows"] if rows is None else result["rows"][:rows]
@@ -406,8 +419,18 @@ def build_payload(
                     break
         resolved = spec.resolve_params(dash, given, today=today)
         compiled = spec.compile_dashboard(dash, today=today)
+        _drop_links(compiled)
         queries = _used_queries(compiled)
+        if picture:  # a picture draws the real controls, with their lists
+            queries += [p["choices"] for p in compiled["params"] if p.get("choices") and p["choices"] not in queries]
         out = spec.run_queries(dash, queries, resolved, bundle_path=bundle_path, today=today, errors="inline")
+        if out.get("unknown"):
+            name = out["unknown"][0]
+            raise Refused(
+                f"The value given for {name!r} of the dashboard {slug!r} is not one of its choices, so no copy was made.",
+                hint=f"Pick a value its list offers (easy-ui preview shows them), then export again with --set {name}=VALUE.",
+                code="export_unknown_id",
+            )
         results = out["results"]
         failed = [q for q in queries if "error" in results.get(q, {})]
         if failed:
@@ -421,16 +444,19 @@ def build_payload(
         for p in compiled["params"]:
             p["default"] = resolved[p["name"]]
             p.pop("default_rule", None)
-            if not picture:  # the copy shows one value per control: no other options, no range
+            if not picture:  # the copy shows one value per control: no other options, no range, no list
                 if p["type"] == "choice":
                     p["options"] = [o for o in p.get("options") or [] if o["value"] == p["default"]][:1]
                 for key in ("min", "max", "max_length"):
                     p.pop(key, None)
+                if p["type"] == "id":
+                    p["choices"] = None
         compiled["queries"] = {q: compiled["queries"][q] for q in queries if q in compiled.get("queries", {})}
         compiled["fixed"] = "picture" if picture else True
         needs = _needs(compiled)
         shown = {q: _project(results[q], *needs.get(q, (None, None))) for q in queries}
-        payload["dashboards"].append({"slug": slug, "title": dash.title, "description": dash.description})
+        payload["dashboards"].append({"slug": slug, "title": dash.title, "description": dash.description,
+                                      "menu": dash.menu})
         payload["specs"][slug] = compiled
         payload["data"][slug] = {"values": resolved, "results": shown}
         visible.append({

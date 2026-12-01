@@ -73,7 +73,7 @@ Reading for the server (all take an ``AppConfig`` or ``paths.StatePaths``):
     ``compiled(slug, today=None)``, ``dashboard(slug)``, ``bundle_path()`` and
     ``rev()``; ``easyui.preview.WorkingSource`` has the same methods, so the
     server can serve either.
-``list_published(where) -> list[{"slug", "title", "description"}]``  (``[]`` when nothing is published)
+``list_published(where) -> list[{"slug", "title", "description", "menu"}]``  (``[]`` when nothing is published)
 ``load_published_dashboard(where, slug) -> spec.Dashboard``   for ``spec.run_queries``.
 ``load_published(where, slug, *, today=None) -> dict``        the compiled spec (no SQL).
     Both raise ``NotFound`` for an unknown slug or when nothing is published,
@@ -1349,7 +1349,8 @@ def list_published(where: AppConfig | paths.StatePaths) -> list[dict[str, Any]]:
     out = []
     for d in got[1]["dashboards"]:
         dash = load_published_dashboard(st, d["slug"])
-        out.append({"slug": dash.slug, "title": dash.title or dash.slug, "description": dash.description})
+        out.append({"slug": dash.slug, "title": dash.title or dash.slug, "description": dash.description,
+                    "menu": dash.menu})
     return out
 
 
@@ -1431,7 +1432,7 @@ class PublishedSource:
     The preview uses ``easyui.preview.WorkingSource`` with the same methods, so
     the server only needs to talk to "a source":
 
-    - ``list() -> [{"slug", "title", "description"}]``
+    - ``list() -> [{"slug", "title", "description", "menu"}]``
     - ``compiled(slug, *, today=None) -> dict``  for ``GET /api/dashboards/{slug}``
     - ``dashboard(slug) -> spec.Dashboard``       for ``spec.run_queries``
     - ``bundle_path() -> Path``                   the data bundle queries run on (raises ``NoData``)

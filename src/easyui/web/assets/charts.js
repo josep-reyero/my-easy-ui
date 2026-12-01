@@ -18,7 +18,19 @@ import { h, fill, icon, prefersReducedMotion } from "./dom.js";
 import { Frame, humanize, scrollCue } from "./components.js";
 import { axisFormatter, display, looksLikeDates, numeric, shortDate, splitUnit, NULL_TEXT } from "./format.js";
 import { onThemeChange, resolveColor } from "./theme.js";
-import { dateTicks, fillDateGaps, valueRange } from "./chartmath.js";
+import { dateTicks, fillDateGaps, timeTicks, timeValues, valueRange } from "./chartmath.js";
+import { Zoomer } from "./zoom.js";
+
+/** Fewer points than this: nothing to zoom into. */
+export const ZOOM_MIN_POINTS = 8;
+
+/** How to go on while a chart is zoomed (shown only then), in the words for a mouse and for touch. */
+export function zoomHint() {
+  return h("p", { class: "c-note zoom-hint" }, [
+    h("span", { class: "zoom-hint-fine", text: "Drag to zoom in further, Shift-drag to move, double-click for all." }),
+    h("span", { class: "zoom-hint-touch", text: "Pinch to zoom, drag sideways to move, double-tap for all." }),
+  ]);
+}
 
 let loading = null;
 // The hash of vendor/echarts.min.js (also in vendor/MANIFEST.json; tests/test_web_static.py checks both),
@@ -162,6 +174,8 @@ export class Chart extends Frame {
     const dates = looksLikeDates(xs);
     const years = dates ? new Set(xs.filter(Boolean).map((x) => String(x).slice(0, 4))) : new Set();
     const isDateTime = dates && xs.some((x) => typeof x === "string" && /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(x));
+    // Times (a day of heart rate, a workout second by second): labelled by minutes and hours, finer when zoomed.
+    const times = isDateTime || !dates ? timeValues(xs) !== null : false;
     let lo = null;
     let hi = null;
     let max = 0;
@@ -200,7 +214,7 @@ export class Chart extends Frame {
     }
     return {
       xs, rowOf, rows: rows.length, series, band, reference, groups, dates, spansYears: years.size > 1, isDateTime,
-      max, lo, hi, partial, truncated, allNull,
+      times, max, lo, hi, partial, truncated, allNull,
     };
   }
 
@@ -258,6 +272,7 @@ export class Chart extends Frame {
           this.chart.on("updateAxisPointer", (e) => {
             const info = e && Array.isArray(e.axesInfo) ? e.axesInfo[0] : null;
             if (info && Number.isInteger(info.value)) {
+              this.pointing = true;
               if (info.value !== this.index) {
                 this.index = info.value;
                 this.updateReadout();
@@ -266,6 +281,7 @@ export class Chart extends Frame {
             }
           });
           this.chart.getZr().on("globalout", () => {
+            this.pointing = false;
             this.index = this.restIndex();
             this.updateReadout();
             this.hideCard();
@@ -275,6 +291,7 @@ export class Chart extends Frame {
           this.resizer = new ResizeObserver(() => this.resized());
           this.resizer.observe(this.canvas);
         }
+        this.setupZoom();
         this.redraw();
       })
       .catch(() => {
@@ -303,15 +320,171 @@ export class Chart extends Frame {
    */
   restIndex() {
     if ((this.comp.readout || "latest") !== "latest") return -1;
-    return this.data.dates ? this.lastIndex() : -1;
+    if (!this.data.dates && !this.data.times) return -1;
+    // Zoomed in: the latest point in view.
+    const win = this.visibleWindow();
+    return win.whole ? this.lastIndex() : this.lastIndex(win.s, win.e);
   }
 
-  lastIndex() {
-    const { xs, series } = this.data;
-    for (let i = xs.length - 1; i >= 0; i -= 1) {
+  lastIndex(from = 0, to = this.data.xs.length - 1) {
+    const { series } = this.data;
+    for (let i = to; i >= from; i -= 1) {
       if (series.some((s) => s.values[i] !== null)) return i;
     }
-    return xs.length - 1;
+    return to;
+  }
+
+  // ---- zoom -------------------------------------------------------------
+
+  /** Whether this chart offers zooming: on unless zoom: false, and only with enough points to look into. */
+  zoomable() {
+    return this.comp.zoom !== false && Boolean(this.data) && this.data.xs.length >= ZOOM_MIN_POINTS;
+  }
+
+  /** The axis units the zoom works in: point numbers, from the left edge of the first bar to the right of the last. */
+  zoomBounds() {
+    const n = this.data.xs.length;
+    return this.comp.type === "bar" ? { min: -0.5, max: n - 0.5 } : { min: 0, max: n - 1 };
+  }
+
+  setupZoom() {
+    if (!this.zoomable()) {
+      if (this.zoomer) this.zoomer.destroy();
+      this.zoomer = null;
+      return;
+    }
+    const bounds = this.zoomBounds();
+    const least = Math.min(bounds.max - bounds.min, 4);
+    if (this.zoomer) {
+      this.zoomer.setBounds(bounds, least);
+      return;
+    }
+    this.zoomer = new Zoomer({
+      el: this.canvas,
+      stage: this.stage,
+      bounds,
+      least,
+      label: this.comp.title || "the chart",
+      plotRect: () => this.plotRect(),
+      onChange: () => this.applyWindow(),
+      describe: () => {
+        const win = this.visibleWindow();
+        return `${this.xText(this.data.xs[win.s])} to ${this.xText(this.data.xs[win.e])}`;
+      },
+    });
+  }
+
+  /** The points shown: {s, e} (first and last index) and whether that is all of them. */
+  visibleWindow() {
+    const n = this.data ? this.data.xs.length : 0;
+    if (!this.zoomer || !this.zoomer.zoomed || n < 2) return { s: 0, e: Math.max(0, n - 1), whole: true };
+    const { lo, hi } = this.zoomer.win;
+    const bar = this.comp.type === "bar";
+    let s = Math.max(0, Math.min(n - 1, Math.round(bar ? lo + 0.5 : lo)));
+    let e = Math.max(0, Math.min(n - 1, Math.round(bar ? hi - 0.5 : hi)));
+    if (e <= s) e = Math.min(n - 1, s + 1);
+    if (e <= s) s = Math.max(0, e - 1);
+    return { s, e, whole: s === 0 && e === n - 1 };
+  }
+
+  /** The plot area (inside the axes) in the chart's own pixels. */
+  plotRect() {
+    try {
+      const grid = this.chart.getModel().getComponent("grid", 0).coordinateSystem.getRect();
+      return { left: grid.x, right: grid.x + grid.width, top: grid.y, bottom: grid.y + grid.height };
+    } catch {
+      return { left: 0, right: this.canvas.clientWidth, top: 0, bottom: this.canvas.clientHeight };
+    }
+  }
+
+  /** The lowest and highest value among the points shown (stacks summed; band and reference included). */
+  extent(s, e) {
+    const { series, band, reference } = this.data;
+    let lo = null;
+    let hi = null;
+    let max = 0;
+    const see = (v) => {
+      if (v === null || v === undefined) return;
+      max = Math.max(max, Math.abs(v));
+      if (lo === null || v < lo) lo = v;
+      if (hi === null || v > hi) hi = v;
+    };
+    if (this.comp.type === "bar" && this.comp.stacked) {
+      for (let i = s; i <= e; i += 1) {
+        let up = null;
+        let down = null;
+        for (const sr of series) {
+          const v = sr.values[i];
+          if (v > 0) up = (up || 0) + v;
+          else if (v !== null && v <= 0) down = (down || 0) + v;
+        }
+        see(up);
+        see(down);
+      }
+    } else {
+      for (const sr of series) for (let i = s; i <= e; i += 1) see(sr.values[i]);
+    }
+    if (lo === null) return { lo: this.data.lo, hi: this.data.hi, max: this.data.max }; // nothing in view: keep the whole chart's
+    if (band) for (const k of ["low", "high"]) for (let i = s; i <= e; i += 1) see(band[k][i]);
+    if (reference) see(reference.value);
+    return { lo, hi, max };
+  }
+
+  /** The value axis and the x labels for the points shown. */
+  axes(p, win) {
+    const ext = win.whole ? { lo: this.data.lo, hi: this.data.hi, max: this.data.max } : this.extent(win.s, win.e);
+    const type = this.comp.type;
+    const range = valueRange({
+      lo: ext.lo,
+      hi: ext.hi,
+      ticks: this.tickCount(),
+      zero: type === "bar" || type === "area",
+      step: Number(this.comp.step) > 0 ? Number(this.comp.step) : null,
+      format: this.comp.format,
+    });
+    const yFmt = axisFormatter(this.comp.format, range ? Math.max(Math.abs(range.min), Math.abs(range.max)) : ext.max);
+    const { dates, spansYears } = this.data;
+    const ticks = this.xLabels(p, win);
+    // ECharts sizes the room for the labels from a sample of them, also from points that get none: those
+    // answer with the longest label, so the room is always there (only the chosen ones are drawn).
+    const longest = ticks ? [...ticks.labels.values()].reduce((a, b) => (b.length > a.length ? b : a), "") : "";
+    // The interval test is given each point's own number; the formatter, its number counted from the first point
+    // in view.
+    const xLabel = ticks
+      ? { interval: (i) => ticks.labels.has(i), formatter: (v, i) => ticks.labels.get(i + win.s) || longest }
+      : { interval: "auto", formatter: dates ? (v) => shortDate(v, spansYears) : (v) => String(v) };
+    return { range, yFmt, xLabel };
+  }
+
+  /** Show the zoom window (called at most once per frame while a gesture goes on). */
+  applyWindow() {
+    if (!this.chart || !this.data) return;
+    const p = this.look || chartStyle(this.canvas);
+    const win = this.visibleWindow();
+    const { range, yFmt, xLabel } = this.axes(p, win);
+    const option = {
+      dataZoom: [{ startValue: win.s, endValue: win.e }],
+      xAxis: { axisLabel: { interval: xLabel.interval, formatter: (v, i) => xLabel.formatter(v, i) } },
+      yAxis: { ...(range ? { min: range.min, max: range.max, interval: range.interval } : {}), axisLabel: { formatter: (v) => yFmt(v) } },
+    };
+    if (this.comp.type === "bar" && this.barSeries) {
+      const shown = win.e - win.s + 1;
+      option.series = this.barSeries.map((isBar) => (isBar ? this.barWidths(shown) : {}));
+    }
+    this.chart.setOption(option, { lazyUpdate: false });
+    if (this.index >= 0 && (this.index < win.s || this.index > win.e)) {
+      this.index = this.restIndex();
+      this.updateReadout();
+    } else if (this.index < 0 || !this.pointing) {
+      this.index = this.restIndex();
+      this.updateReadout();
+    }
+    this.hideCard();
+  }
+
+  barWidths(shown) {
+    const many = this.data.series.length > 1 && !this.comp.stacked;
+    return { barMaxWidth: many ? 20 : shown <= 12 ? 64 : 36, barCategoryGap: shown > 60 ? "22%" : "34%" };
   }
 
   buildBody() {
@@ -328,7 +501,7 @@ export class Chart extends Frame {
       attrs: { "aria-pressed": "false", "aria-label": `View ${label} as a table` },
       on: { click: () => this.toggleTable() },
     }, [icon("table"), h("span", { text: "View as table" })]);
-    fill(this.body, this.legend, this.stage, this.tableHost, h("div", { class: "c-foot" }, [this.note, this.toggle]));
+    fill(this.body, this.legend, this.stage, this.tableHost, h("div", { class: "c-foot" }, [this.note, zoomHint(), this.toggle]));
   }
 
   /** How many gaps the value axis gets: fewer on a short chart. */
@@ -338,17 +511,25 @@ export class Chart extends Frame {
   }
 
   /** Labels of a date axis: which points get one, and its text. */
-  xLabels(p) {
-    const { xs, dates } = this.data;
-    if (!dates) return null;
+  xLabels(p, win = { s: 0, e: this.data.xs.length - 1 }) {
+    const { xs, dates, times } = this.data;
+    if (!dates && !times) return null;
     const width = Math.max(80, ((this.canvas && this.canvas.clientWidth) || 400) - p.fontSize * 5);
-    return dateTicks(xs, width, p.fontSize * 0.6);
+    const part = win.s === 0 && win.e === xs.length - 1 ? xs : xs.slice(win.s, win.e + 1);
+    if (times) {
+      const t = timeTicks(part, width, p.fontSize * 0.6, win.s);
+      if (t) return t;
+    }
+    if (!dates) return null;
+    const t = dateTicks(part, width, p.fontSize * 0.6);
+    if (!t || !win.s) return t;
+    return { unit: t.unit, labels: new Map([...t.labels].map(([i, text]) => [i + win.s, text])) };
   }
 
   option() {
     const p = chartStyle(this.canvas);
     this.look = p;
-    const { xs, series, dates, spansYears, max, band, reference, groups } = this.data;
+    const { xs, series, band, reference, groups } = this.data;
     const dashed = new Set(this.comp.dashed || []);
     const type = this.comp.type;
     const bar = type === "bar";
@@ -358,22 +539,11 @@ export class Chart extends Frame {
     const unitName = this.comp.unit || null;
     const partial = this.data.partial;
     const anyPartial = partial.some(Boolean);
-    const range = valueRange({
-      lo: this.data.lo,
-      hi: this.data.hi,
-      ticks: this.tickCount(),
-      zero: bar || type === "area",
-      step: Number(this.comp.step) > 0 ? Number(this.comp.step) : null,
-      format: this.comp.format,
-    });
-    const yFmt = axisFormatter(this.comp.format, range ? Math.max(Math.abs(range.min), Math.abs(range.max)) : max);
-    const ticks = this.xLabels(p);
-    // ECharts sizes the room for the labels from a sample of them, also from points that get none: those
-    // answer with the longest label, so the room is always there (only the chosen ones are drawn).
-    const longest = ticks ? [...ticks.labels.values()].reduce((a, b) => (b.length > a.length ? b : a), "") : "";
-    const xLabel = ticks
-      ? { interval: (i) => ticks.labels.has(i), formatter: (v, i) => ticks.labels.get(i) || longest }
-      : { interval: "auto", formatter: dates ? (v) => shortDate(v, spansYears) : (v) => String(v) };
+    const win = this.visibleWindow();
+    const { range, yFmt, xLabel } = this.axes(p, win);
+    const shown = win.e - win.s + 1;
+    // Many points (a workout second by second): drawn without per-point work, thinned to what the pixels can show.
+    const long = xs.length > 1200;
     const gridLine = p.gridStyle === "none"
       ? { show: false }
       // "dotted" as an explicit, sparser pattern: ECharts' own dots are so close that a faint
@@ -436,6 +606,22 @@ export class Chart extends Frame {
       },
       series: [],
     };
+    if (this.zoomer) {
+      // The window is set by our own gestures (zoom.js); ECharts' own mouse and touch handling stays off, so a
+      // plain scroll wheel always scrolls the page.
+      out.dataZoom = [{
+        type: "inside",
+        xAxisIndex: 0,
+        filterMode: "filter",
+        startValue: win.s,
+        endValue: win.e,
+        disabled: true,
+        zoomOnMouseWheel: false,
+        moveOnMouseMove: false,
+        moveOnMouseWheel: false,
+        preventDefaultMouseMove: false,
+      }];
+    }
     // A band behind the first series (a usual range): an invisible lower line and the gap to the upper one
     // filled, stacked on it.
     if (band) {
@@ -444,6 +630,7 @@ export class Chart extends Frame {
       const bandBase = {
         type: "line", stack: "eui-band", symbol: "none", silent: true, connectNulls: false, z: 1,
         lineStyle: { opacity: 0, width: 0 }, emphasis: { disabled: true }, animation: motion,
+        sampling: long ? "average" : undefined,
       };
       out.series.push(
         { ...bandBase, name: "band-low", data: both.map((v) => (v ? Math.min(v[0], v[1]) : null)) },
@@ -482,8 +669,7 @@ export class Chart extends Frame {
           data,
           type: "bar",
           stack: this.comp.stacked ? "total" : undefined,
-          barMaxWidth: series.length > 1 && !this.comp.stacked ? 20 : xs.length <= 12 ? 64 : 36,
-          barCategoryGap: xs.length > 60 ? "22%" : "34%",
+          ...this.barWidths(shown),
           barGap: "14%",
           large: many && !groups,
           emphasis: { disabled: true },
@@ -500,7 +686,7 @@ export class Chart extends Frame {
         symbolSize: Math.max(6, lw * 3 + 1),
         connectNulls: false,
         smooth: false,
-        sampling: s.values.length > 1200 ? "lttb" : undefined,
+        sampling: long ? "lttb" : undefined,
         // dashed: an average or a forecast beside the measured values.
         lineStyle: { width: lw, color, cap: dashed.has(s.name) ? "butt" : "round", join: "round", type: dashed.has(s.name) ? [Math.max(4, lw * 2.5), Math.max(3, lw * 2)] : "solid" },
         emphasis: { focus: "none", scale: false, lineStyle: { width: lw } },
@@ -512,7 +698,7 @@ export class Chart extends Frame {
       const dots = lone.some((v) => v !== null)
         ? [{
           type: "scatter", name: `${s.name} (single)`, data: lone, symbolSize: Math.max(4, lw * 2 + 1), silent: true,
-          itemStyle: { color }, z: 4, animation: motion,
+          itemStyle: { color }, z: 4, animation: motion, large: long,
         }]
         : [];
       if (!anyPartial) {
@@ -609,7 +795,9 @@ export class Chart extends Frame {
 
   redraw() {
     if (!this.chart || !this.data) return;
-    this.chart.setOption(this.option(), { notMerge: true });
+    const option = this.option();
+    this.barSeries = option.series.map((sr) => sr.type === "bar");
+    this.chart.setOption(option, { notMerge: true });
     this.animate = false; // only the first drawing grows in; later ones (a resize, a new theme) are at once
     this.updateLegend();
   }
@@ -706,12 +894,13 @@ export class Chart extends Frame {
         band ? h("span", { class: "readout-band", text: band }) : null);
     } else {
       fill(this.readout, h("span", { class: "readout-at", text: at }));
-      if (this.legend) {
-        const values = this.legend.querySelectorAll(".legend-value:not(.legend-fixed)");
-        series.forEach((s, i) => {
-          if (values[i]) values[i].textContent = this.valueText(s.values[this.index] ?? null);
-        });
-      }
+    }
+    // The legend's values follow the readout (the point under the pointer, or the latest one in view).
+    if (this.legend) {
+      const values = this.legend.querySelectorAll(".legend-value:not(.legend-fixed)");
+      series.forEach((s, i) => {
+        if (values[i]) values[i].textContent = this.valueText(s.values[this.index] ?? null);
+      });
     }
   }
 
@@ -827,6 +1016,8 @@ export class Chart extends Frame {
     this.data = null;
     if (this.resizer) this.resizer.disconnect();
     this.resizer = null;
+    if (this.zoomer) this.zoomer.destroy();
+    this.zoomer = null;
     if (this.chart) this.chart.dispose();
     this.chart = null;
     this.canvas = null;

@@ -352,8 +352,10 @@ class WorkingSource:
             rank = {s: i for i, s in enumerate(self._order)}
             for slug, r in sorted(self._entries.items(), key=lambda kv: rank.get(kv[0], len(rank))):
                 title = r["title"] or slug
+                # A dashboard opened only by links (menu: false) stays out of the menu, unless it needs fixing.
+                menu = r["dashboard"].menu if r["ok"] and r.get("dashboard") is not None else True
                 out.append({"slug": slug, "title": title if r["ok"] else f"{title} (needs fixing)",
-                            "description": r["description"], "ok": r["ok"]})
+                            "description": r["description"], "ok": r["ok"], "menu": menu})
             if self._needs_problem_page() and PROBLEMS_SLUG not in self._entries:
                 out.append({"slug": PROBLEMS_SLUG, "title": "Needs fixing" if self._entries else "No dashboards yet",
                             "description": "Preview only.", "ok": False})

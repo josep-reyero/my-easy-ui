@@ -87,18 +87,23 @@ from easyui.errors import EasyUIError, NotFound, ParamError, QueryTimeout, SpecE
 SPEC_VERSION = "easy-ui/v1"
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}\Z")
 NAME_RE = sandbox.PARAM_NAME_RE
-TOP_KEYS = ("spec", "title", "description", "params", "queries", "layout", "theme", "app")
+TOP_KEYS = ("spec", "title", "description", "menu", "back", "params", "queries", "layout", "theme", "app")
 REQUIRED_TOP = ("spec", "title", "layout")
 PARAM_TYPES: dict[str, tuple[str, ...]] = {
     "choice": ("type", "label", "default", "options"),
     "int": ("type", "label", "default", "min", "max"),
     "date": ("type", "label", "default"),
     "text": ("type", "label", "default"),
+    "id": ("type", "label", "kind", "max_length", "choices"),
 }
+ID_KINDS = ("integer", "text")
+ID_TEXT_RE = re.compile(r"^[A-Za-z0-9._:-]+\Z")
+ID_TEXT_DEFAULT_LENGTH = 64
 QUERY_KEYS = ("sql",)
 OPTION_KEYS = ("value", "label")
-TABLE_COLUMN_KEYS = ("column", "label", "format")
+TABLE_COLUMN_KEYS = ("column", "label", "format", "link")
 BAND_KEYS = ("low", "high", "label")
+LINK_KEYS = ("dashboard", "set")
 REFERENCE_KEYS = ("value", "column", "label")
 LIMITS = {
     "file_bytes": 256_000,
@@ -214,6 +219,17 @@ _COLORS_BY = Setting(
     "legend lists them. Only with one y column.",
 )
 _NOTE = Setting("column", "Column holding a short text shown under the number (first row), such as a status.")
+_ZOOM = Setting(
+    "bool",
+    "false keeps the chart from being zoomed. Not set: a chart with 8 points or more can be zoomed along its "
+    "horizontal axis (drag across it, pinch, or Ctrl/Cmd and the scroll wheel) and moved while zoomed.",
+    default=True,
+)
+_ROW_LINK = Setting(
+    "link",
+    "Makes each row a link to another dashboard, with values from the row as that dashboard's control values: "
+    "{dashboard: <name>, set: {<control>: <column>}}.",
+)
 
 COMPONENTS: dict[str, dict[str, Any]] = {
     "stat": {
@@ -239,13 +255,13 @@ COMPONENTS: dict[str, dict[str, Any]] = {
         "description": "A line chart of one or more columns over x.",
         "settings": {"title": _TITLE, "query": _QUERY, "x": _X, "y": _Y, "format": _FORMAT, "unit": _UNIT,
                      "step": _STEP, "readout": _READOUT, "partial": _PARTIAL, "band": _BAND,
-                     "reference": _REFERENCE, "dashed": _DASHED, "hide_empty": _HIDE_EMPTY},
+                     "reference": _REFERENCE, "dashed": _DASHED, "hide_empty": _HIDE_EMPTY, "zoom": _ZOOM},
     },
     "area": {
         "description": "Like line, with the area under each line filled.",
         "settings": {"title": _TITLE, "query": _QUERY, "x": _X, "y": _Y, "format": _FORMAT, "unit": _UNIT,
                      "step": _STEP, "readout": _READOUT, "partial": _PARTIAL, "band": _BAND,
-                     "reference": _REFERENCE, "dashed": _DASHED, "hide_empty": _HIDE_EMPTY},
+                     "reference": _REFERENCE, "dashed": _DASHED, "hide_empty": _HIDE_EMPTY, "zoom": _ZOOM},
     },
     "bar": {
         "description": "A bar chart of one or more columns per x value.",
@@ -263,6 +279,7 @@ COMPONENTS: dict[str, dict[str, Any]] = {
             "reference": _REFERENCE,
             "colors_by": _COLORS_BY,
             "hide_empty": _HIDE_EMPTY,
+            "zoom": _ZOOM,
         },
     },
     "timeline": {
@@ -279,6 +296,7 @@ COMPONENTS: dict[str, dict[str, Any]] = {
             "order": Setting("order", "The categories from the top lane down, which also sets their colours. "
                              "Not set: in the order they first appear."),
             "hide_empty": _HIDE_EMPTY,
+            "zoom": _ZOOM,
         },
     },
     "table": {
@@ -288,7 +306,8 @@ COMPONENTS: dict[str, dict[str, Any]] = {
             "query": _QUERY,
             "columns": Setting(
                 "table_columns",
-                "Which columns to show, in order: a column name, or {column, label, format}. Not set: all columns.",
+                "Which columns to show, in order: a column name, or {column, label, format, link}. Not set: all "
+                "columns.",
             ),
             "limit": Setting("int", "Show at most this many rows.", min=1, max=LIMITS["table_limit"]),
             "phone": Setting(
@@ -297,6 +316,7 @@ COMPONENTS: dict[str, dict[str, Any]] = {
                 "scroll (the table as it is, scrolled sideways).",
                 default="cards",
             ),
+            "row_link": _ROW_LINK,
             "hide_empty": _HIDE_EMPTY,
         },
     },
@@ -332,7 +352,8 @@ _KIND_TEXT = {
     "unit": "text, up to 12 characters",
     "bool": "true or false",
     "int": "a whole number",
-    "table_columns": "a list of column names or {column, label, format}",
+    "table_columns": "a list of column names or {column, label, format, link}",
+    "link": "{dashboard: <dashboard name>, set: {<control of that dashboard>: <column>}}",
     "markdown": "text in the markdown subset",
     "params": "a list of param names from params:",
     "better": "higher or lower",
@@ -390,6 +411,9 @@ def catalog() -> dict[str, Any]:
             "params": "optional, name -> param (the values viewers can change)",
             "queries": "name -> {sql: one read-only SELECT using :param placeholders}",
             "layout": "required, a list of rows; each row is a list of up to 6 components",
+            "menu": "optional, false leaves the dashboard out of the menu (it is opened by links, such as a table's "
+            "row_link)",
+            "back": "optional, the dashboard the page's back link goes to (for a dashboard with menu: false)",
             "theme": "optional, this dashboard's own look: the settings of ui/theme.yaml except name, description "
             "and font_files (see: easy-ui style-guide)",
             "app": "set by easy-ui on an app's dashboard (the app it comes from, whose stylesheets apply to it)",
@@ -424,6 +448,14 @@ def catalog() -> dict[str, Any]:
             "text": {
                 "keys": list(PARAM_TYPES["text"]),
                 "about": f"free text up to {LIMITS['text_param_length']} characters",
+            },
+            "id": {
+                "keys": list(PARAM_TYPES["id"]),
+                "about": "one thing to show in detail (a workout, a night), usually set by a link from another "
+                "dashboard's table; kind: integer (a whole number) or text (letters, digits and . _ : -, up to "
+                f"max_length, default {ID_TEXT_DEFAULT_LENGTH}); no default: without a value the page asks to pick "
+                "one; choices: a query whose first column holds the values it may be (and whose second column, "
+                "if any, is what the list shows)",
             },
         },
         "queries": {
@@ -907,6 +939,9 @@ class Param:
     min: int | None = None
     max: int | None = None
     default_rule: str | None = None  # for date params: "today-90d" etc.
+    kind: str | None = None  # for id params: "integer" | "text"
+    max_length: int | None = None  # for text and id params
+    choices: str | None = None  # for id params: the query listing the values it may be
 
 
 @dataclass
@@ -931,6 +966,9 @@ class Dashboard:
     theme: dict[str, dict[str, str]] | None = None  # this dashboard's theme: as custom properties
     app: str | None = None  # the app the dashboard comes from (its stylesheets apply to it)
     origin: Any = field(default=None, repr=False)  # composed dashboards: path -> (file, path, data) of the source
+    menu: bool = True  # false: reachable by links only, not listed in the menu
+    back: str | None = None  # the dashboard the back link goes to
+    links: list[tuple[tuple[Any, ...], dict[str, Any]]] = field(default_factory=list)  # (path, {dashboard, set})
 
     def query(self, name: str) -> Query:
         q = self.queries.get(name) if isinstance(name, str) else None
@@ -948,6 +986,9 @@ class Dashboard:
                 q = comp.get("query")
                 if q and q not in out:
                     out.append(q)
+        for p in self.params.values():  # the lists of id params' controls (and the server's check)
+            if p.choices and p.choices not in out:
+                out.append(p.choices)
         return out
 
 
@@ -1067,12 +1108,18 @@ def _check_param(ctx: _Ctx, name: Any, raw: Any) -> Param | None:
         else:
             ctx.err(path + ("type",), f'The param type "{ptype}" is not known.', allowed=list(PARAM_TYPES), got=str(ptype))
         return None
-    _keys(ctx, path, d, PARAM_TYPES[ptype], f'a {ptype} param')
+    if ptype == "id" and "default" in d:
+        ctx.err(path + ("default",), f'The id param "{name}" has no default: it gets its value from a link (or its '
+                "list), and without one the page asks to pick one.", hint="Remove default:.")
+        d = {k: v for k, v in d.items() if k != "default"}
+    _keys(ctx, path, d, PARAM_TYPES[ptype], f'{"an" if ptype == "id" else "a"} {ptype} param')
     label = _label_of(name)
     if "label" in d:
         lv = _text(ctx, path + ("label",), d["label"], limit=60, what=f'The label of "{name}"')
         if lv is not _BAD:
             label = lv
+    if ptype == "id":
+        return _check_id_param(ctx, path, name, d, label)
     if "default" not in d:
         examples = {"choice": "one of the option values", "int": "a whole number", "date": "today-30d or 2026-01-01", "text": '""'}
         ctx.err(
@@ -1186,6 +1233,95 @@ def _check_param(ctx: _Ctx, name: Any, raw: Any) -> Param | None:
             return None
         p.default = dv
     return p
+
+
+def _check_id_param(ctx: _Ctx, path, name: str, d: dict, label: str) -> Param | None:
+    """An id param: one thing to show (a workout), set by a link; checked by kind, length and its choices."""
+    kind = d.get("kind", "text")
+    if kind not in ID_KINDS:
+        ctx.err(path + ("kind",), f'The kind {str(kind)[:45]!r} of "{name}" is not known.', allowed=list(ID_KINDS),
+                got=str(kind), hint="Use kind: integer for whole-number ids (most tables), or kind: text for ids "
+                "with letters.")
+        return None
+    max_length = None
+    if kind == "text":
+        max_length = d.get("max_length", ID_TEXT_DEFAULT_LENGTH)
+        if isinstance(max_length, bool) or not isinstance(max_length, int) \
+                or not 1 <= max_length <= LIMITS["text_param_length"]:
+            ctx.err(path + ("max_length",), f'max_length of "{name}" must be a whole number from 1 to '
+                    f'{LIMITS["text_param_length"]}.', hint=f"For example: max_length: {ID_TEXT_DEFAULT_LENGTH}")
+            return None
+    elif "max_length" in d:
+        ctx.err(path + ("max_length",), f'max_length is only for kind: text, and "{name}" is a whole number.',
+                hint="Remove max_length, or use kind: text.")
+        return None
+    choices = d.get("choices")
+    if choices is not None and (not isinstance(choices, str) or not NAME_RE.match(choices)):
+        ctx.err(path + ("choices",), f'choices of "{name}" must be the name of a query in this file.',
+                hint="For example: choices: recent_workouts (its first column is the id, its second what the list "
+                "shows).")
+        return None
+    return Param(name=name, type="id", label=label, default=None, kind=kind, max_length=max_length, choices=choices)
+
+
+def id_value(p: Param, raw: Any) -> Any:
+    """The typed value of an id param from the browser, or ParamError. None or "" is no value (SQL NULL)."""
+    if raw is None or (isinstance(raw, str) and raw == ""):
+        return None
+    if p.kind == "integer":
+        v: Any = raw
+        if isinstance(v, str) and re.match(r"^-?[0-9]{1,16}\Z", v):  # ASCII digits only
+            v = int(v)
+        if isinstance(v, bool) or not isinstance(v, int) or not _INT_RANGE[0] <= v <= _INT_RANGE[1]:
+            raise ParamError(f'"{p.label}" must be a whole number.', hint="Open it again from its link or its list.")
+        return v
+    limit = p.max_length or ID_TEXT_DEFAULT_LENGTH
+    if not isinstance(raw, str) or len(raw) > limit or not ID_TEXT_RE.match(raw):
+        raise ParamError(
+            f'"{p.label}" must be up to {limit} letters, digits or the signs . _ : -.',
+            hint="Open it again from its link or its list.",
+        )
+    return raw
+
+
+def _check_link(ctx: _Ctx, path, v: Any) -> Any:
+    """{dashboard: <slug>, set: {<param>: <column>}}: its shape is checked here; that the dashboard and its
+    controls exist is checked across the project's dashboards (check_links)."""
+    example = "{dashboard: workout, set: {activity: activity_id}}"
+    if not isinstance(v, dict):
+        ctx.err(path, "A link must be {dashboard: <name>, set: {<control>: <column>}}.", hint=f"For example: {example}")
+        return _BAD
+    _keys(ctx, path, v, LINK_KEYS, "a link")
+    if any(k not in LINK_KEYS for k in v):
+        return _BAD
+    target = v.get("dashboard")
+    if not isinstance(target, str) or not SLUG_RE.match(target):
+        ctx.err(path + ("dashboard",) if "dashboard" in v else path,
+                f"The link's dashboard {str(target)[:45]!r} is not a dashboard's name." if target is not None
+                else "The link has no dashboard: (the dashboard it opens).",
+                hint=f"Name a dashboard by its file name without .yaml, for example: {example}")
+        return _BAD
+    mapping = v.get("set")
+    if not isinstance(mapping, dict) or not mapping:
+        ctx.err(path + ("set",) if "set" in v else path,
+                "The link needs set: with controls of that dashboard and the columns their values come from.",
+                hint=f"For example: {example}")
+        return _BAD
+    if len(mapping) > LIMITS["params"]:
+        ctx.err(path + ("set",), f"The link sets more than {LIMITS['params']} controls.", hint="Set fewer controls.")
+        return _BAD
+    out: dict[str, str] = {}
+    for k, col in mapping.items():
+        if not isinstance(k, str) or not NAME_RE.match(k):
+            ctx.err(path + ("set", k), f"{str(k)[:45]!r} is not a control's name.",
+                    hint="Use the name of a param of the dashboard the link opens.")
+            return _BAD
+        if not isinstance(col, str) or not col:
+            ctx.err(path + ("set", k), f'The value of "{k}" must be the name of a column of this table\'s query.',
+                    hint=f"For example: set: {{{k}: id}}")
+            return _BAD
+        out[k] = col
+    return {"dashboard": target, "set": out}
 
 
 def _check_setting(ctx: _Ctx, path, kind: str, s: Setting, v: Any, ctype: str, dash: dict) -> Any:
@@ -1321,6 +1457,8 @@ def _check_setting(ctx: _Ctx, path, kind: str, s: Setting, v: Any, ctype: str, d
             ctx.err(path, "A category name is longer than 60 characters.", hint="Use the names the query returns.")
             return _BAD
         return names
+    if kind == "link":
+        return _check_link(ctx, path, v)
     if kind == "app_name":
         if not isinstance(v, str) or not APP_NAME_RE.match(v):
             ctx.err(path, f"app is {str(v)[:45]!r}, which is not an app's name.",
@@ -1408,7 +1546,7 @@ def _check_setting(ctx: _Ctx, path, kind: str, s: Setting, v: Any, ctype: str, d
         for i, item in enumerate(v):
             ipath = path + (i,)
             if isinstance(item, str) and item:
-                out.append({"column": item, "label": item, "format": None})
+                out.append({"column": item, "label": item, "format": None, "link": None})
                 continue
             if not isinstance(item, dict):
                 ctx.err(ipath, "Each column is a column name or {column, label, format}.")
@@ -1432,7 +1570,13 @@ def _check_setting(ctx: _Ctx, path, kind: str, s: Setting, v: Any, ctype: str, d
                 if fmt is _BAD:
                     ok = False
                     continue
-            out.append({"column": col, "label": label, "format": fmt})
+            link = None
+            if item.get("link") is not None:
+                link = _check_link(ctx, ipath + ("link",), item["link"])
+                if link is _BAD:
+                    ok = False
+                    continue
+            out.append({"column": col, "label": label, "format": fmt, "link": link})
         return out if ok else _BAD
     raise AssertionError(kind)  # pragma: no cover
 
@@ -1483,6 +1627,11 @@ def _check_component(ctx: _Ctx, path, raw: Any, dash: dict, refs: list, r: int, 
                         f"dashed names {name!r}, which is not one of this chart's y columns.",
                         allowed=list(out.get("y") or []), got=name, hint="Name some of the columns under y:.")
                 ok = False
+    if out.get("row_link") and any(c.get("link") for c in out.get("columns") or []):
+        ctx.err(path + ("row_link",), "This table has a row_link and a column with link:, so a click on that column "
+                "would have two places to go.", hint="Keep row_link (the whole row opens it) or the column's link, "
+                "not both.")
+        ok = False
     if out.get("colors_by") and len(out.get("y") or []) > 1:
         ctx.err(path + ("colors_by",), "colors_by gives each bar its category's colour, so the chart can have only "
                 "one y column.", hint="Keep one column under y:, or remove colors_by and let each series have its colour.")
@@ -1501,6 +1650,14 @@ def _check_component(ctx: _Ctx, path, raw: Any, dash: dict, refs: list, r: int, 
             elif s.kind == "table_columns" and val:
                 for i, col in enumerate(val):
                     refs.append((path + (key, i), q, col["column"]))
+                    if col.get("link"):
+                        for param, lcol in col["link"]["set"].items():
+                            refs.append((path + (key, i, "link", "set", param), q, lcol))
+                        dash.setdefault("links", []).append((path + (key, i, "link"), col["link"]))
+            elif s.kind == "link" and val:
+                for param, lcol in val["set"].items():
+                    refs.append((path + (key, "set", param), q, lcol))
+                dash.setdefault("links", []).append((path + (key,), val))
             elif s.kind == "band" and val:
                 refs.append((path + (key, "low"), q, val["low"]))
                 refs.append((path + (key, "high"), q, val["high"]))
@@ -1573,6 +1730,20 @@ def _check_data(data: Any, lines: dict[tuple[Any, ...], int], *, slug: str, file
         if description is _BAD:
             description = None
 
+    menu = data.get("menu", True)
+    if not isinstance(menu, bool):
+        ctx.err(("menu",), "menu must be true or false.",
+                hint="Write menu: false for a page that is opened by links only (such as one workout's details).")
+        menu = True
+    back = data.get("back")
+    if back is not None and (not isinstance(back, str) or not SLUG_RE.match(back)):
+        ctx.err(("back",), f"back is {str(back)[:45]!r}, which is not a dashboard's name.",
+                hint="Name the dashboard the back link goes to, by its file name without .yaml, for example back: workouts.")
+        back = None
+    if back == slug:
+        ctx.err(("back",), "back names this same dashboard.", hint="Name the dashboard the page is opened from.")
+        back = None
+
     app_name = data.get("app")
     if app_name is not None and (not isinstance(app_name, str) or not APP_NAME_RE.match(app_name)):
         ctx.err(("app",), f"app is {str(app_name)[:45]!r}, which is not an app's name.",
@@ -1644,6 +1815,18 @@ def _check_data(data: Any, lines: dict[tuple[Any, ...], int], *, slug: str, file
         if not scan.problems and not missing:
             queries[name] = Query(name=name, sql=d["sql"], params=scan.params)
 
+    # the lists of id params: queries of this file
+    for name, p in params.items():
+        if p.choices and p.choices not in known_query_names:
+            ctx.err(("params", name, "choices"), f'choices of "{name}" names the query {p.choices!r}, which is not under '
+                    "queries:.", allowed=known_query_names or None, got=p.choices,
+                    hint="Add the query (its first column is the id, its second what the list shows), or fix the name.")
+        elif p.choices and p.choices in queries:
+            others = [x for x in queries[p.choices].params if x != name and params.get(x) and params[x].type == "id"]
+            if others:
+                ctx.err(("params", name, "choices"), f'The query {p.choices!r} that lists the choices of "{name}" uses '
+                        f":{others[0]}, another id.", hint="Let it use only this id and the other controls.")
+
     # layout
     layout: list[list[dict[str, Any]]] = []
     refs: list[tuple[tuple[Any, ...], str, str]] = []
@@ -1652,6 +1835,7 @@ def _check_data(data: Any, lines: dict[tuple[Any, ...], int], *, slug: str, file
         "queries": dict.fromkeys(known_query_names, True),
         "params": dict.fromkeys(list(params) + sorted(bad_params), True),
         "ids": set(),
+        "links": [],
     }
     raw_layout = data.get("layout")
     if "layout" in data:
@@ -1707,11 +1891,12 @@ def _check_data(data: Any, lines: dict[tuple[Any, ...], int], *, slug: str, file
         partial = Dashboard(
             slug=slug, title=title if isinstance(title, str) else slug, description=description, params=params,
             queries=queries, layout=layout, file=file, warnings=[], column_refs=refs, lines=lines,
-            theme=theme_tokens, app=app_name, origin=origin,
+            theme=theme_tokens, app=app_name, origin=origin, menu=menu, back=back, links=dash_ctx["links"],
         )
         return None, partial, ctx.errors, ctx.warnings
 
     used_q = {comp.get("query") for row in layout for comp in row if comp.get("query")}
+    used_q |= {p.choices for p in params.values() if p.choices}
     for name in queries:
         if name not in used_q:
             ctx.warn(("queries", name), f'The query "{name}" is not used by any component.', hint="Use it in the layout or remove it.")
@@ -1740,6 +1925,9 @@ def _check_data(data: Any, lines: dict[tuple[Any, ...], int], *, slug: str, file
         theme=theme_tokens,
         app=app_name,
         origin=origin,
+        menu=menu,
+        back=back,
+        links=dash_ctx["links"],
     )
     return dash, dash, ctx.errors, ctx.warnings
 
@@ -1904,7 +2092,35 @@ def check_with_data(
     return ctx.errors, ctx.warnings
 
 
-def validate_file(path: str | Path, *, bundle: str | Path | None = None, file_label: str | None = None) -> dict[str, Any]:
+def check_links(dash: Dashboard, known: dict[str, Dashboard | None]) -> list[Problem]:
+    """The links of a dashboard (row_link, a column's link, back) against the project's dashboards: each names
+    one that exists, and each control it sets is a control of that dashboard. ``known``: slug -> its dashboard
+    (``None`` when it exists but could not be read; only its name is checked then)."""
+    ctx = _Ctx(dash.file, dash.lines, origin=dash.origin)
+    names = sorted(known)
+    for path, link in dash.links:
+        target = link["dashboard"]
+        if target not in known:
+            ctx.err(path + ("dashboard",), f'The link opens the dashboard "{target}", which this project does not have.',
+                    allowed=names, got=target, hint="Name one of the project's dashboards (see: easy-ui dashboards).")
+            continue
+        other = known[target]
+        if other is None:
+            continue
+        for param, _col in link["set"].items():
+            p = other.params.get(param)
+            if p is None:
+                ctx.err(path + ("set", param), f'The dashboard "{target}" has no control called "{param}".',
+                        allowed=list(other.params) or None, got=param,
+                        hint=f'Use the names under params: in the dashboard "{target}".')
+    if dash.back is not None and dash.back not in known:
+        ctx.err(("back",), f'back names the dashboard "{dash.back}", which this project does not have.',
+                allowed=names, got=dash.back, hint="Name one of the project's dashboards, or remove back:.")
+    return ctx.errors
+
+
+def validate_file(path: str | Path, *, bundle: str | Path | None = None, file_label: str | None = None,
+                  known: dict[str, Dashboard | None] | None = None) -> dict[str, Any]:
     p = Path(path)
     label = file_label or paths.display_path(p)
     entry: dict[str, Any] = {"file": label, "slug": None, "title": None, "ok": False, "errors": [], "warnings": []}
@@ -1914,12 +2130,15 @@ def validate_file(path: str | Path, *, bundle: str | Path | None = None, file_la
     except EasyUIError as e:
         entry["errors"] = [Problem(label, "", e.message, None, e.hint).to_dict()]
         return entry
-    return _validate_text(text, slug, label, bundle)
+    return _validate_text(text, slug, label, bundle, known)
 
 
-def _validate_text(text: str, slug: str, label: str, bundle: str | Path | None) -> dict[str, Any]:
+def _validate_text(text: str, slug: str, label: str, bundle: str | Path | None,
+                   known: dict[str, Dashboard | None] | None = None) -> dict[str, Any]:
     entry: dict[str, Any] = {"file": label, "slug": slug, "title": None, "ok": False, "errors": [], "warnings": []}
     dash, errors, warnings = check_partial(text, slug=slug, file=label)
+    if dash is not None and known is not None:
+        errors = errors + check_links(dash, {**known, slug: dash})
     if dash is not None and bundle is not None:
         e2, w2 = check_with_data(dash, bundle, vary=not errors)
         errors, warnings = errors + e2, warnings + w2
@@ -1931,7 +2150,8 @@ def _validate_text(text: str, slug: str, label: str, bundle: str | Path | None) 
     return entry
 
 
-def _validate_any_file(path: Path, *, bundle: Path | None, label: str) -> dict[str, Any]:
+def _validate_any_file(path: Path, *, bundle: Path | None, label: str,
+                       known: dict[str, Dashboard | None] | None = None) -> dict[str, Any]:
     """One file named on the command line: a dashboard, or a sections file (checked on its own)."""
     try:  # read like every dashboard file: no links, no FIFOs or devices, the size checked first
         head = paths.read_plain_file(path, LIMITS["file_bytes"])[:4096].decode("utf-8", "replace")
@@ -1950,7 +2170,7 @@ def _validate_any_file(path: Path, *, bundle: Path | None, label: str) -> dict[s
         entry["errors"], entry["warnings"] = compose.check_sections_text(text, file=label)
         entry["ok"] = not entry["errors"]
         return entry
-    return validate_file(path, bundle=bundle, file_label=label)
+    return validate_file(path, bundle=bundle, file_label=label, known=known)
 
 
 def validate_app(config: Any, files: list[str | Path] | None = None, *, check_data: bool = True) -> dict[str, Any]:
@@ -1970,8 +2190,13 @@ def validate_app(config: Any, files: list[str | Path] | None = None, *, check_da
         data["note"] = "Checking against data was switched off."
     notes: list[str] = []
     if files:
-        entries = [_validate_any_file(Path(f), bundle=current, label=paths.display_path(Path(f), config.app_dir))
-                   for f in files]
+        # The project's dashboards, by name, so the links of the files named can be checked.
+        try:
+            known: dict[str, Dashboard | None] | None = {d.slug: d.partial for d in compose.compose(config).dashboards}
+        except EasyUIError:
+            known = None
+        entries = [_validate_any_file(Path(f), bundle=current, label=paths.display_path(Path(f), config.app_dir),
+                                      known=known) for f in files]
         order: list[str] = []
     else:
         comp = compose.compose(config, bundle_path=current)
@@ -2049,6 +2274,8 @@ def resolve_params(dash: Dashboard, given: dict[str, Any] | None = None, *, toda
             if d is None:
                 raise ParamError(f'"{p.label}" must be a date written as YYYY-MM-DD.', hint="Pick a date with the control.")
             values[name] = d.isoformat()
+        elif p.type == "id":
+            values[name] = id_value(p, raw)
         else:
             if not isinstance(raw, str) or len(raw) > LIMITS["text_param_length"] or "\x00" in raw:
                 raise ParamError(
@@ -2070,6 +2297,8 @@ def compile_dashboard(dash: Dashboard, *, today: _dt.date | None = None) -> dict
             d["min"], d["max"] = p.min, p.max
         elif p.type == "date":
             d["default_rule"] = p.default_rule
+        elif p.type == "id":
+            d["kind"], d["max_length"], d["choices"] = p.kind, p.max_length, p.choices
         else:
             d["max_length"] = LIMITS["text_param_length"]
         params.append(d)
@@ -2084,6 +2313,8 @@ def compile_dashboard(dash: Dashboard, *, today: _dt.date | None = None) -> dict
         "layout": copy.deepcopy(dash.layout),
         "theme": copy.deepcopy(dash.theme),
         "app": dash.app,
+        "menu": dash.menu,
+        "back": dash.back,
     }
 
 
@@ -2108,12 +2339,39 @@ def run_queries(
         dash.query(n)
     values = resolve_params(dash, params, today=today)
     results: dict[str, Any] = {}
+    unknown: list[str] = []
     budget = limits.max_bytes
     # One request shares one time budget, the same way it shares the size budget, so a page
     # with many slow queries cannot hold the server for (queries x time limit).
     deadline = time.monotonic() + total_time_s if total_time_s is not None else None
     # Every query runs in a worker process that is killed when its time is up (easyui.workers).
     with (pool or workers.default_pool()).session(bundle_path, limits) as sb:
+        # An id with choices must be one of them (the first column of its query, run with the values as sent).
+        # One that is not is "not found": the page's queries then run as if none had been chosen.
+        for name, p in dash.params.items():
+            if p.type != "id" or not p.choices or values.get(name) is None:
+                continue
+            if not any(name in dash.queries[n].params for n in unique):
+                continue
+            cq = dash.queries.get(p.choices)
+            if cq is None:
+                continue
+            left = deadline - time.monotonic() if deadline is not None else limits.timeout_s
+            try:
+                if left <= 0:
+                    raise _out_of_time(p.choices, total_time_s)
+                sb.limits = dataclasses.replace(limits, timeout_s=min(limits.timeout_s, left))
+                found = sb.run(cq.sql, {k: values[k] for k in cq.params}, name=p.choices).to_dict()
+            except EasyUIError as e:
+                if errors != "inline":
+                    raise
+                for n in unique:
+                    results[n] = {"error": {"code": e.code, "message": e.message, "hint": e.hint}}
+                return {"results": results}
+            wanted = str(values[name])
+            if not any(row and row[0] is not None and _id_text(row[0]) == wanted for row in found["rows"]):
+                values[name] = None
+                unknown.append(name)
         for n in unique:
             q = dash.queries[n]
             timeout = limits.timeout_s
@@ -2139,7 +2397,17 @@ def run_queries(
                 continue
             budget -= res.size
             results[n] = res.to_dict()
-    return {"results": results}
+    out: dict[str, Any] = {"results": results}
+    if unknown:
+        out["unknown"] = unknown
+    return out
+
+
+def _id_text(v: Any) -> str:
+    """An id from a query as the text the address carries: 42 and 42.0 are both "42"."""
+    if isinstance(v, float) and v.is_integer():
+        return str(int(v))
+    return str(v)
 
 
 def _out_of_time(name: str, total: float | None) -> QueryTimeout:

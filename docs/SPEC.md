@@ -49,7 +49,8 @@ list with some of its names, in its own order.
 
 **The menu.** The names in `dashboards` must exist (a project or app dashboard); the others follow
 in the order they were found: each app's dashboards, in the order of `apps`, then the project's
-own, by file name.
+own, by file name. A dashboard with `menu: false` is left out of the menu (it is opened by links),
+and the page opens on the first dashboard the menu lists.
 
 Any other setting is refused with the closest correct name, or, for one that belongs elsewhere
 (`[jobs.<name>]` in an app's `app.toml`, the app list under `[project] apps`), with where it
@@ -143,6 +144,8 @@ layout:
 | `spec` | yes | Exactly `easy-ui/v1`. |
 | `title` | yes | The page title (up to 120 characters). |
 | `description` | no | One or two sentences (up to 500 characters). |
+| `menu` | no | `false` leaves the dashboard out of the menu and the list of dashboards; it is opened by links (a table's `row_link`, see [Pages for one thing](#pages-for-one-thing)). Default `true`. |
+| `back` | no | For a page opened by links: the dashboard its "Back to …" link goes to. Not set: the dashboard it was opened from, or else the first one in the menu. |
 | `params` | no | The values a viewer can change, by name. |
 | `queries` | no | Named read-only SQL queries. Needed by every component except `text` and `controls`. |
 | `layout` | yes | A list of rows; each row is a list of 1 to 6 components. |
@@ -156,7 +159,8 @@ are errors too, so what you read is exactly what runs.
 
 A param is a value the viewer can change with a control, used in queries as `:name`. Names use
 lowercase letters, digits and `_`, start with a letter and are at most 31 characters. Every param
-needs a `type` and a `default`. `label` is optional (default: the name, capitalised).
+needs a `type` and, except an `id`, a `default`. `label` is optional (default: the name,
+capitalised).
 
 | Type | Keys | Value sent to SQL |
 |---|---|---|
@@ -164,6 +168,7 @@ needs a `type` and a `default`. `label` is optional (default: the name, capitali
 | `int` | `type`, `label`, `default`, `min`, `max` | A whole number between `min` and `max`. |
 | `date` | `type`, `label`, `default` | Text `YYYY-MM-DD`. |
 | `text` | `type`, `label`, `default` | Text up to 200 characters (`""` allowed). |
+| `id` | `type`, `label`, `kind`, `max_length`, `choices` | One thing to show (a workout, a night): a whole number (`kind: integer`) or text (`kind: text`, the default), or NULL when none is chosen. |
 
 - **choice** `options` is a list of up to 100 entries, each a value (`30`, `run`) or
   `{value, label}`. The default must be one of the values. YAML reads `yes`, `no`, `on`, `off` as
@@ -172,10 +177,19 @@ needs a `type` and a `default`. `label` is optional (default: the name, capitali
   with unit `d` (days), `w` (weeks), `m` (months, clamped to the end of the month) or `y` (years),
   for example `today-90d`. Relative defaults are worked out each time the page is opened.
 - **int** without `min`/`max` accepts any whole number up to ±2^53.
+- **id** is the value a page receives from a link (or picks from its list), and has no default:
+  without one it is NULL and the page asks to pick one. `kind: integer` takes a whole number (ASCII
+  digits, up to ±2^53); `kind: text` takes letters, digits and `.` `_` `:` `-` only, up to
+  `max_length` characters (1 to 200, default 64). `choices` names a query of the file whose first
+  column holds the values the id may be and whose second column, if any, is what its list shows
+  (`SELECT id, day || ' · ' || sport FROM ...`). With `choices`, the control is a list of them, and
+  a value that is not among them is "not found": the page says so and its queries run as if none
+  had been chosen. The choices query may use the id itself, so the one shown is always in the list:
+  `WHERE id = :activity OR id IN (SELECT id FROM activities ORDER BY start DESC LIMIT 30)`.
 
 Values from the browser are checked against the type before any query runs; anything else is
-refused with a plain message. Params are always **bound**, never pasted into the SQL, so a value
-can never change what a query does.
+refused with a plain message that does not repeat the value. Params are always **bound**, never
+pasted into the SQL, so a value can never change what a query does.
 
 ## Queries
 
@@ -198,8 +212,9 @@ Rules (checked by `easy-ui validate` and again by the server for every request):
   `json_each`, `dbstat`, ...);
 - one value (a piece of text) may be at most 200 KB, a query may use at most 64 MB of memory and
   return at most 100 columns, and a `LIKE` pattern may be at most 300 characters;
-- each query has a time limit (2 seconds by default) and returns at most 5000 rows (and about
-  5 MB); beyond that the result is cut and marked `truncated`. A query that is still running
+- each query has a time limit (2 seconds by default) and returns at most 20,000 rows (and about
+  5 MB; a 3-hour workout second by second fits); beyond that the result is cut and marked
+  `truncated`. A query that is still running
   when its time is up is stopped (its worker process is killed), whatever it is doing.
 
 **Where SQL runs.** Every dashboard query runs in a worker process that is killed when its time
@@ -305,7 +320,7 @@ A line chart (or with the area under each line filled).
 |---|---|---|
 | `title` | yes | Heading. |
 | `query` | yes | A query name. |
-| `x` | yes | Column for the horizontal axis (a date or a category). |
+| `x` | yes | Column for the horizontal axis (a date, a time or a category). |
 | `y` | yes | A column, or a list of up to 8 columns, one series each. |
 | `format` | no | Format for the y values. |
 | `unit` | no | Short unit, e.g. `bpm` (up to 12 characters): written once above the axis and after values in the readout and table. |
@@ -316,11 +331,36 @@ A line chart (or with the area under each line filled).
 | `reference` | no | A thin dashed line across the chart, such as a goal or an average: a number (`reference: 150`), `{value: <number>}` or `{column: <column>}` (that column's value in the first row that has one, so the query can work it out), optionally `label:` (up to 40 characters). It is always inside the axis, written at the right end and in the legend. |
 | `dashed` | no | Some of the `y` columns, drawn as dashed lines (a 7-day average or a forecast beside the measured values): one column or a list. Each must be one of `y`. |
 | `hide_empty` | no | `true` leaves the chart out of the page while its query has no rows or nothing to draw, instead of saying so; the rest of its row closes up. |
+| `zoom` | no | `false` keeps the chart from being zoomed. Default `true` (see [Zooming](#zooming)). |
 
 Points are spaced one per row. When `x` holds plain dates (`YYYY-MM-DD`) in rising order that are
 a regular daily or weekly series, a missing date leaves a gap in the line (the chart adds the
 missing dates as empty points; the table shows only the query's rows). A value alone between
-gaps is drawn as a dot. Lines are straight between points.
+gaps is drawn as a dot. Lines are straight between points. When `x` holds times
+(`YYYY-MM-DD HH:MM[:SS]`, or a time of day `HH:MM[:SS]`), the axis is labelled by the finest round
+step that fits: seconds, minutes, quarters of an hour, hours, or days for a longer span. A series
+of more than 1,200 points is thinned to what the chart's width can show (keeping its peaks and
+dips), so a workout second by second stays quick to draw and to zoom.
+
+#### Zooming
+
+A line, area or bar chart, and a timeline, can be zoomed along its horizontal axis and moved along
+it while zoomed. No setting is needed; `zoom: false` switches it off, and a chart with fewer than 8
+points (a timeline with fewer than 8 spans) offers none.
+
+- With a mouse: drag across the chart to zoom to that part; Shift and drag to move; Ctrl or Cmd
+  with the scroll wheel (or a trackpad pinch) zooms where the pointer is; Shift with the wheel
+  moves. A plain scroll wheel always scrolls the page.
+- On a touch screen: pinch to zoom; while zoomed, drag sideways with one or two fingers to move.
+  Scrolling the page up and down over a chart works as anywhere else.
+- Double-click (double-tap) or the **Reset zoom** button, which is shown only while the chart is
+  zoomed and reached with the keyboard like any button, shows the whole chart again.
+
+The value axis fits the part in view, the labels of a time or date axis get finer as you zoom in (a
+day of heart rate zoomed to twenty minutes is labelled by the minute), and the heading's readout,
+the legend's values and the hover card follow the part in view. A zoom belongs to the open page:
+a reload, a picture (`easy-ui screenshot`) and a shared copy show the whole chart. "View as table"
+always lists every value.
 
 ```yaml
 - type: bar
@@ -383,6 +423,7 @@ workouts over a fortnight.
 | `category` | yes | Column naming each span's category; lanes and the legend show the names as the query returns them. |
 | `order` | no | The categories from the top lane down (1 to 12 names), which also sets their colours (`--eui-chart-1`, `-2`, ...). Listed categories keep their lane even on a night without them; others follow in the order they first appear. |
 | `hide_empty` | no | As for charts. |
+| `zoom` | no | As for charts: `false` keeps it from being zoomed. |
 
 The heading shows, for a period of up to a day, its length and its first and last time
 ("7 h 32 min · 23:10–06:42"); for a longer one, the time of all its spans together. Pointing at a
@@ -405,10 +446,15 @@ table" lists every span.
 |---|---|---|
 | `title` | yes | Heading. |
 | `query` | yes | A query name. |
-| `columns` | no | Which columns to show, in order: a column name, or `{column, label, format}`. Default: all. |
+| `columns` | no | Which columns to show, in order: a column name, or `{column, label, format, link}`. Default: all. |
 | `limit` | no | Show at most this many rows (1 to 5000). |
 | `phone` | no | When the table's own width is 560 px or less (a phone, or a narrow column on a larger screen): `cards` (default: each row as a small card, the first column as its heading, then one "label  value" line per column) or `scroll` (the table as it is, scrolled sideways). |
+| `row_link` | no | Each row opens another dashboard: `{dashboard: <name>, set: {<control>: <column>}}`, the control values of that dashboard taken from the row's columns (which need not be shown). |
 | `hide_empty` | no | `true` leaves the table out of the page while its query has no rows. |
+
+A column's `link:` (same form as `row_link`) makes only that column's values links. A table has
+`row_link` or column links, not both. A row whose link value is NULL has no link. See
+[Pages for one thing](#pages-for-one-thing).
 
 ### `text`
 
@@ -432,6 +478,90 @@ The inputs for the params.
 | `params` | no | Which params to show, in order. Default: all. |
 
 Params without a control on the page keep their default; validation warns about them.
+
+## Pages for one thing
+
+A dashboard can show one thing in detail (a workout, a night) and be opened from a row of another
+dashboard's table. The detail page has an `id` param, is left out of the menu, and each row of the
+list links to it with the row's id:
+
+```yaml
+# workouts.yaml: the list
+queries:
+  recent:
+    sql: SELECT id AS activity_id, date, sport, duration_s FROM activities ORDER BY start DESC
+layout:
+  - - type: table
+      title: Recent workouts
+      query: recent
+      row_link: {dashboard: workout, set: {activity: activity_id}}
+      columns:
+        - {column: date, label: Date, format: date}
+        - {column: sport, label: Sport}
+        - {column: duration_s, label: Time, format: duration}
+```
+
+```yaml
+# workout.yaml: one workout
+spec: easy-ui/v1
+title: Workout
+menu: false                    # opened from Workouts, not from the menu
+back: workouts
+params:
+  activity:
+    type: id
+    kind: integer
+    label: Workout
+    choices: recent_workouts   # the list to pick from when the page is opened on its own
+queries:
+  recent_workouts:
+    sql: |
+      SELECT id, date || ' · ' || sport FROM activities
+      WHERE id = :activity OR id IN (SELECT id FROM activities ORDER BY start DESC LIMIT 30)
+      ORDER BY start DESC
+  heart:
+    sql: SELECT at, hr AS "Heart rate" FROM samples WHERE activity_id = :activity ORDER BY at
+  zones:
+    sql: |
+      SELECT zone, count(*) AS "Time" FROM samples WHERE activity_id = :activity GROUP BY zone ORDER BY zone
+layout:
+  - - type: controls
+  - - type: line
+      title: Heart rate
+      query: heart
+      x: at
+      y: Heart rate
+      unit: bpm
+  - - type: bar
+      title: Time in each zone
+      query: zones
+      x: zone
+      y: Time
+      format: duration
+      colors_by: zone
+```
+
+- **The address.** A row's link is an ordinary link to `#/d/workout?activity=123`, in the same
+  form as any dashboard with control values: back and forward, reload, opening in a new tab and
+  sending the address to another signed-in device all work. The address holds only the
+  dashboard's name and the values the link sets.
+- **The row.** The whole row (or card, on a phone) is the link. The keyboard and screen readers
+  meet one link per row, the first cell's, named with the row's first value and the page it opens.
+- **The id.** It is checked like every control value, in the page and again by the server: its
+  kind, its length, its characters and, with `choices`, that it is one of them. It reaches the
+  queries only as a bound parameter.
+- **None chosen, or not found.** A page without an id, or with one that is not there, says so in a
+  short note ("No workout chosen", "Workout not found") with its list to pick from and a link back;
+  the parts that show the workout wait out of sight until one is chosen.
+- **The way back.** A page with `menu: false` shows "Back to …" above its title: to `back:`, or the
+  dashboard it was opened from (with that dashboard's control values), or the first one in the menu.
+- **Names.** A link names a dashboard by its name in the project, whichever file it comes from (the
+  project's `ui/dashboards/` or an app's `dashboards/`); `easy-ui dashboards` lists them.
+
+`easy-ui validate` (and `publish`, and the preview) checks that every link's dashboard exists, that
+each control it sets is one of that dashboard's params, that each column it reads is one the query
+returns, and that `back:` names a dashboard. A shared copy (`easy-ui export`) holds one set of
+control values per dashboard, so its tables have no links.
 
 ## Formats
 
@@ -481,7 +611,9 @@ to do:
 ```
 
 `where` is a path into the file: `layout[1][0]` is the first component of the second row;
-`place` says the same in words, and is what the text output shows. A mistake in a query's SQL
+`place` says the same in words, and is what the text output shows. A link to a dashboard or a
+control that does not exist is reported in the file the link is in, with the closest name. A
+mistake in a query's SQL
 points at the line of the file where the unknown name appears, with the closest column name.
 Warnings (`"level": "warning"`) point at things that work but are probably not meant: a query no
 component uses, a param no query uses, params without a control.
@@ -578,6 +710,8 @@ into DOM nodes; it never contains HTML.
   "slug": "training",
   "title": "Training",
   "description": "Distance and steps over time.",
+  "menu": true,
+  "back": null,
   "params": [
     {"name": "since", "type": "date", "label": "From", "default": "2026-08-18", "default_rule": "today-90d"},
     {"name": "kind", "type": "choice", "label": "Kind", "default": "all",
@@ -598,15 +732,18 @@ into DOM nodes; it never contains HTML.
       {"id": "r1c1", "type": "line", "title": "Distance per day", "query": "daily", "x": "day",
        "y": ["Distance"], "format": "distance", "unit": null, "step": null, "readout": "latest",
        "partial": null, "band": {"low": "usual_low", "high": "usual_high", "label": null},
-       "reference": {"value": 5000, "column": null, "label": "Goal"}, "dashed": null, "hide_empty": false},
+       "reference": {"value": 5000, "column": null, "label": "Goal"}, "dashed": null, "hide_empty": false,
+       "zoom": true},
       {"id": "r1c2", "type": "bar", "title": "Steps", "query": "daily", "x": "day",
        "y": ["Steps"], "format": "integer", "unit": null, "stacked": false, "step": null,
-       "readout": "latest", "partial": null, "reference": null, "colors_by": null, "hide_empty": false}
+       "readout": "latest", "partial": null, "reference": null, "colors_by": null, "hide_empty": false,
+       "zoom": true}
     ],
     [
       {"id": "r2c0", "type": "table", "title": "Recent", "query": "daily", "limit": 20,
-       "columns": [{"column": "day", "label": "Day", "format": "date"},
-                   {"column": "Distance", "label": "Distance", "format": null}], "phone": "cards"},
+       "columns": [{"column": "day", "label": "Day", "format": "date", "link": null},
+                   {"column": "Distance", "label": "Distance", "format": null, "link": null}], "phone": "cards",
+       "row_link": null},
       {"id": "r2c1", "type": "text", "title": null, "blocks": [
         {"t": "h", "level": 2, "c": [{"t": "text", "v": "How to read this page"}]},
         {"t": "p", "c": [
@@ -631,8 +768,11 @@ Every component in `layout` also has `"class"` (a list or `null`), left out of t
 above for brevity. A dashboard with `theme:` sends, for example,
 `"theme": {"both": {"--eui-chart-line-width": "3"}, "light": {"--eui-accent": "#a2451d"}, "dark": {}}`.
 
-`table.columns` is `null` when every column should be shown in query order. `controls.params` is
-always a list. Every component, and the dashboard, also has `"app"`: the name of the app it came
+`table.columns` is `null` when every column should be shown in query order; each column has
+`"link"` (`null`, or `{"dashboard", "set"}`), and a table has `"row_link"` in the same form. Every
+chart and timeline has `"zoom"` (`true` or `false`). An `id` param is sent as `{"name", "type": "id",
+"label", "default": null, "kind", "max_length", "choices"}`, and the dashboard has `"menu"` (`true` or
+`false`) and `"back"` (a dashboard's name, or `null`). `controls.params` is always a list. Every component, and the dashboard, also has `"app"`: the name of the app it came
 from, or `null` for the project's own.
 
 ### Running queries
@@ -648,6 +788,8 @@ from, or `null` for the project's own.
 ```
 
 Params left out use their default. Only queries named in a **published** dashboard can run.
+When an `id` with `choices` is not among them, the answer also has `"unknown": ["<param>"]` and the
+queries ran with that id as NULL.
 Binary values and non-finite numbers come back as `null`. A query that fails gives
 `{"error": {"code", "message", "hint"}}` in its own slot. Each query may run for 2 seconds, and
 all the queries of one request share 4 seconds, so one slow page cannot hold up the others.

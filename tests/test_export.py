@@ -267,7 +267,9 @@ def test_first_dashboard_of_the_project_is_the_landing_page(demo_app, tmp_path):
     export.export(demo_app.config(), out=out, working=True, today=TODAY)
     assert [d["slug"] for d in payload_of(out)["dashboards"]] == ["activities", "overview"]
     app_js = (Path(export.WEB_DIR) / "assets" / "app.js").read_text()
-    assert "window.location.replace(`#/d/${state.dashboards[0].slug}`)" in app_js
+    # The first dashboard the menu lists (a dashboard with menu: false is opened by links only).
+    assert "const first = listed()[0] || state.dashboards[0];" in app_js
+    assert "window.location.replace(`#/d/${first.slug}`)" in app_js
 
 
 def test_a_copy_keeps_the_columns_of_bands_references_categories_and_timelines():

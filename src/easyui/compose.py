@@ -105,6 +105,7 @@ class Composed:
     warnings: list[dict[str, Any]] = field(default_factory=list)
     dashboard: spec.Dashboard | None = None
     replaced_file: str | None = None
+    partial: spec.Dashboard | None = field(default=None, repr=False)  # what could be read, also with mistakes
 
     @property
     def ok(self) -> bool:
@@ -567,6 +568,7 @@ def _compose_one(slug: str, base: Part, origin: str, contributions: list[tuple[A
         errors, warnings = errors + e2, warnings + w2
     entry.errors.extend(p.to_dict() for p in errors)
     entry.warnings.extend(p.to_dict() for p in warnings)
+    entry.partial = partial
     if partial is not None:
         entry.title, entry.description = partial.title, partial.description
     if dash is None or errors:
@@ -737,6 +739,13 @@ def compose(config: Any, *, bundle_path: Path | None = None, vary: bool = True, 
         entry.replaces = replaces
         entry.replaced_file = replaced_file
         out.dashboards.append(entry)
+
+    # Links between dashboards (a table's row_link, a column's link, back:) name dashboards by their final
+    # names, whichever file (the project's or an app's) each one comes from.
+    known = {d.slug: d.partial for d in out.dashboards}
+    for d in out.dashboards:
+        if d.partial is not None:
+            d.errors.extend(p.to_dict() for p in spec.check_links(d.partial, known))
 
     present = [d.slug for d in out.dashboards]
     missing = [s for s in getattr(config, "dashboards", ()) if s not in present and s not in app_dash] if present else []

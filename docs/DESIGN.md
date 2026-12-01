@@ -33,7 +33,9 @@ component, its own width decides: a figure shrinks to fit a narrow tile, a table
 chart grows taller. When the menu's links do not fit across, they fold into one button that names
 the current page and opens them as a list. The page
 opens on the first dashboard of the project's order (`[ui] dashboards`), also in a shared copy; with more than six dashboards the menu ends with "All", which lists
-every dashboard with its description (the list is at `#/all` for any number). Stats
+every dashboard with its description (the list is at `#/all` for any number). A page about one
+thing (one workout), opened from a table's row, is not in the menu; a small "‹ Back to Workouts"
+link in the accent colour sits above its title. Stats
 sit straight on the page under a hairline. Charts and tables sit on slightly raised panels with no
 shadow. Text is plain prose, at most 66 characters wide, however wide the page.
 
@@ -72,6 +74,18 @@ draw keeps its place, with faint gridlines behind a short note. A timeline gives
 its own lane, and its legend says how long each one lasted. Every chart can switch to a table
 ("View as table", newest first), which also serves screen readers.
 
+**Zoom.** A chart with enough points (eight or more) can be looked at more closely along its
+horizontal axis: drag across it with a mouse, pinch on a touch screen or a trackpad, or hold Ctrl
+or Cmd and turn the wheel; a plain wheel and an up-and-down swipe always scroll the page. The part
+being dragged across shows as a soft band of the accent colour with hairline edges. While zoomed, a
+small "Reset zoom" pill in the panel's colour sits at the chart's top right, and a quiet line under
+the chart says how to go on (Shift-drag or a sideways swipe moves along; a double click or double
+tap shows it all). The value axis fits what is in view, time labels get finer (hours, then
+quarters, minutes and seconds), and the readout and legend show the latest point in view. Nothing
+else changes: no slider, no toolbar, and a picture or a reload shows the whole chart.
+
+<p><img src="screenshots/chart-zoomed.png" alt="A heart rate chart zoomed to a quarter of an hour: minute labels, the Reset zoom pill at the top right, and the hint under the chart" width="800"></p>
+
 **States.** Loading keeps the space with a soft placeholder that only fades in when loading takes a
 moment. On later loads the old content stays and dims. Empty and error states say what happened
 and what to do, in the component's own space. "No data yet" is only for a query without
@@ -88,6 +102,15 @@ card: the first column as its heading, then one "label  value" line per column, 
 scrolling (`phone: scroll` keeps the table, which then scrolls sideways inside its panel with a
 fade on the right edge while more columns are off to the side; so do wide tables on larger
 screens).
+
+**Rows that open a page.** In a table whose rows open another dashboard, the first value of each
+row is in the accent colour and the whole row (or card) lightens under the pointer and when it has
+the keyboard's focus; a click anywhere on it opens the page, and opening it in a new tab works as
+for any link. The keyboard meets one link per row. A page about one thing with nothing chosen, or a
+link to one that is not there, says so in a soft note ("No workout chosen", "Workout not found")
+with its list to pick from and the way back; the parts that would show it wait out of sight.
+
+<p><img src="screenshots/activity-detail.png" alt="The demo's page for one activity, opened from a row of Activities: the back link, the activity list, five numbers, the heart rate second by second and the time in each zone" width="640"></p>
 
 **Preview.** A preview (`easy-ui preview`) says "Preview – not published" where Sign out would be
 (it has no password to sign back in with), and checks for saved changes every 1.5 seconds.

@@ -157,8 +157,9 @@ Documented and kept stable across versions: renaming one is a breaking change.
   `data-id="<id>"` (the `id:` setting, or `r<row>c<column>` counted from 0), plus the classes of
   its `class:` setting.
 - **Parts:** `.eui-title`, `.eui-value`, `.eui-unit`, `.eui-delta`, `.eui-hint`, `.eui-note`, `.eui-chart`,
-  `.eui-readout`, `.eui-legend`, `.eui-chart-card`, `.eui-table`, `.eui-th`, `.eui-td`, `.eui-text`, `.eui-control`,
-  `.eui-empty`, `.eui-error`. A figure takes its size and font from `.eui-value`
+  `.eui-readout`, `.eui-legend`, `.eui-chart-card`, `.eui-zoom-reset`, `.eui-zoom-select`, `.eui-table`, `.eui-th`,
+  `.eui-td`, `.eui-row-link`, `.eui-cell-link`, `.eui-text`, `.eui-control`, `.eui-empty`, `.eui-error`, and on a
+  page opened by links, `.eui-back` and `.eui-pick`. A figure takes its size and font from `.eui-value`
   (`.eui-value { font-size: 4rem; font-family: ... }` changes it; the unit is 0.4 of it);
   `--eui-size-figure` and `--eui-font-numbers` do the same for every stat at once.
 

@@ -92,8 +92,8 @@ def test_compiled_table_columns_and_defaults():
     c = spec.compile_dashboard(spec.loads(ACTIVITIES_YAML, slug="activities"))
     table = c["layout"][1][0]
     assert table["limit"] == 50
-    assert table["columns"][0] == {"column": "day", "label": "Day", "format": "date"}
-    assert table["columns"][1] == {"column": "kind", "label": "kind", "format": None}
+    assert table["columns"][0] == {"column": "day", "label": "Day", "format": "date", "link": None}
+    assert table["columns"][1] == {"column": "kind", "label": "kind", "format": None, "link": None}
     ints = next(p for p in c["params"] if p["name"] == "min_km")
     assert (ints["min"], ints["max"], ints["default"]) == (0, 200, 0)
     text = next(p for p in c["params"] if p["name"] == "search")
@@ -132,7 +132,7 @@ def test_unknown_component_setting():
     e = one_error(MINIMAL.replace("query: q", "querry: q"))
     assert e.where == "layout[0][0].querry" and e.did_you_mean == "query"
     assert e.allowed == ["type", "title", "query", "x", "y", "format", "unit", "step", "readout", "partial",
-                         "band", "reference", "dashed", "hide_empty", "id", "class", "app"]
+                         "band", "reference", "dashed", "hide_empty", "zoom", "id", "class", "app"]
 
 
 def test_missing_required_setting():
@@ -333,7 +333,7 @@ def test_table_columns_forms():
     e = one_error(MINIMAL + "  - - {type: table, title: T, query: q, columns: [{label: X}]}\n")
     assert "no column:" in e.message
     e = one_error(MINIMAL + "  - - {type: table, title: T, query: q, columns: [{column: day, colour: red}]}\n")
-    assert e.where == "layout[1][0].columns[0].colour" and e.allowed == ["column", "label", "format"]
+    assert e.where == "layout[1][0].columns[0].colour" and e.allowed == ["column", "label", "format", "link"]
     e = one_error(MINIMAL + "  - - {type: table, title: T, query: q, limit: 0}\n")
     assert "from 1 to 5000" in e.message
 
@@ -859,7 +859,7 @@ def test_timeline_compiles():
     c = spec.compile_dashboard(dash, today=TODAY)["layout"][0][0]
     assert c == {"id": "r0c0", "type": "timeline", "title": "Last night", "query": "stages", "start": "start",
                  "end": "until", "category": "stage", "order": ["awake", "rem", "light", "deep"], "hide_empty": False,
-                 "class": None, "app": None}
+                 "zoom": True, "class": None, "app": None}
 
 
 @pytest.mark.parametrize(("change", "where", "words"), [

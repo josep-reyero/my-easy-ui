@@ -2,7 +2,7 @@
 // every data component its loading, empty and error states. Charts live in
 // charts.js and use the same frame.
 
-import { h, fill, nextId, icon } from "./dom.js";
+import { h, fill, nextId, icon, routeLink } from "./dom.js";
 import { display, isNumericFormat, numeric, splitUnit, NULL_TEXT } from "./format.js";
 import { renderBlocks } from "./text.js";
 
@@ -132,7 +132,8 @@ export class Frame {
 
   /** hide_empty: the component leaves the page while it has nothing to show, and its row closes up. */
   setHidden(hide) {
-    const want = Boolean(hide && this.comp.hide_empty);
+    // A part that waits for an id to be chosen stays out of sight whatever its data (dashboard.js, showPick).
+    const want = Boolean(this.waitingForId || (hide && this.comp.hide_empty));
     if (this.el.hidden === want) return;
     this.el.hidden = want;
     if (typeof this.ctx.relayout === "function") this.ctx.relayout();
@@ -314,7 +315,11 @@ export class Table extends Frame {
   }
 
   requiredColumns() {
-    return Array.isArray(this.comp.columns) ? this.comp.columns.map((c) => c.column) : [];
+    const shown = Array.isArray(this.comp.columns) ? this.comp.columns.map((c) => c.column) : [];
+    // The columns links take their values from (they need not be shown).
+    const links = [this.comp.row_link, ...(Array.isArray(this.comp.columns) ? this.comp.columns.map((c) => c.link) : [])];
+    for (const link of links) if (link && link.set) shown.push(...Object.values(link.set));
+    return shown;
   }
 
   loadingView() {
@@ -376,14 +381,37 @@ export class Table extends Frame {
     })));
     // On phones each row becomes a small card of "label  value" lines (CSS reads data-label), unless phone: scroll.
     const cards = this.comp.phone !== "scroll";
-    const tbody = h("tbody", null, shown.map((r) => h("tr", null, cols.map((c) => {
-      const v = r[c.index];
-      return h("td", {
-        class: ["eui-td", c.numeric ? "num" : null, v === null ? "is-null" : null],
-        dataset: { label: c.label },
-        text: display(c.format, v),
-      });
-    }))));
+    const rowLink = this.comp.row_link || null;
+    const linkOf = (link, r) => (link && typeof this.ctx.linkHref === "function" ? this.ctx.linkHref(link, columns, r) : null);
+    const tbody = h("tbody", null, shown.map((r) => {
+      // row_link: every cell is a link to the same place, so a click anywhere on the row (or the card) opens it,
+      // but only the first is a stop for the keyboard and screen readers (the others are hidden from them).
+      const href = linkOf(rowLink, r);
+      return h("tr", { class: href ? "is-linked" : null }, cols.map((c, pos) => {
+        const v = r[c.index];
+        const text = display(c.format, v);
+        const own = href ? null : linkOf(c.link, r);
+        const td = h("td", {
+          class: ["eui-td", c.numeric ? "num" : null, v === null ? "is-null" : null, href || own ? "has-link" : null],
+          dataset: { label: c.label },
+        });
+        if (href) {
+          const first = pos === 0;
+          const a = routeLink(href, h("span", { class: "cell-text", text }), {
+            class: "row-link eui-row-link",
+            dataset: { label: c.label },
+            attrs: first ? null : { tabindex: "-1", "aria-hidden": "true" },
+          });
+          if (first) a.append(h("span", { class: "sr-only", text: ` – ${this.ctx.titleOf ? this.ctx.titleOf(rowLink.dashboard) : rowLink.dashboard}` }));
+          td.append(a);
+        } else if (own) {
+          td.append(routeLink(own, text, { class: "cell-link eui-cell-link", dataset: { label: c.label } }));
+        } else {
+          td.textContent = text;
+        }
+        return td;
+      }));
+    }));
 
     const label = this.comp.title || "Table";
     const scroller = h("div", {
@@ -456,6 +484,7 @@ function fixedText(p, value) {
   }
   if (p.type === "date") return display("date", value);
   if (p.type === "text") return value === "" ? "(empty)" : String(value);
+  if (p.type === "id") return value === null || value === undefined ? "(none)" : String(value);
   return display("integer", value);
 }
 
@@ -464,6 +493,7 @@ export class Controls {
     this.comp = comp;
     this.ctx = ctx;
     this.inputs = new Map(); // name -> {sync(value)}
+    this.lists = new Map(); // id param name -> the receiver of its choices query (dashboard.js runs it)
     const titleId = nextId("t");
     this.message = h("p", { class: "controls-message", attrs: { role: "alert" }, hidden: true });
     this.reset = h("button", {
@@ -517,6 +547,7 @@ export class Controls {
   control(p) {
     const id = nextId("p");
     if (p.type === "choice") return this.choice(p, id);
+    if (p.type === "id") return this.idControl(p, id);
     const label = h("label", { class: "field-label", htmlFor: id, text: p.label });
     let input;
     if (p.type === "date") {
@@ -610,6 +641,104 @@ export class Controls {
       h("label", { class: "field-label", htmlFor: id, text: p.label }),
       h("div", { class: "select-wrap" }, [select, icon("back")]),
     ]);
+  }
+
+  /**
+   * One thing to show (an id): a list from its choices query (first column the value, second what the list
+   * shows), or, without one, a box to type it in.
+   */
+  idControl(p, id) {
+    const label = h("label", { class: "field-label", htmlFor: id, text: p.label });
+    if (!p.choices) {
+      const input = h("input", {
+        class: "input input-id",
+        type: "text",
+        id,
+        name: p.name,
+        maxLength: p.kind === "integer" ? 17 : p.max_length || 64,
+        inputMode: p.kind === "integer" ? "numeric" : "text",
+        autocomplete: "off",
+        spellcheck: false,
+      });
+      const pattern = p.kind === "integer" ? /^-?\d{1,16}$/ : /^[A-Za-z0-9._:-]+$/;
+      input.addEventListener("change", () => {
+        const raw = input.value.trim();
+        if (raw === "" || pattern.test(raw)) {
+          this.say("");
+          this.ctx.setParam(p.name, raw === "" ? null : raw);
+        } else {
+          this.say(p.kind === "integer" ? `${p.label}: use a whole number.` : `${p.label}: use letters, digits and . _ : - only.`);
+        }
+      });
+      this.inputs.set(p.name, { sync: (v) => { if (input.getRootNode().activeElement !== input) input.value = v === null ? "" : String(v); } });
+      return h("div", { class: "field field-id eui-control" }, [label, input]);
+    }
+    const select = h("select", { class: "input select select-id", id, name: p.name });
+    let current = null;
+    let options = [];
+    const draw = () => {
+      const known = options.some((o) => o.value === current);
+      const items = [];
+      if (!known) items.push(h("option", { value: "", text: options.length ? "Pick one…" : "Nothing to pick yet", disabled: true }));
+      for (const o of options) items.push(h("option", { value: o.value, text: o.label }));
+      fill(select, items);
+      select.value = known ? current : "";
+    };
+    select.addEventListener("change", () => {
+      if (select.value) this.ctx.setParam(p.name, select.value);
+    });
+    this.inputs.set(p.name, {
+      sync: (v) => {
+        current = v === null || v === undefined ? null : String(v);
+        draw();
+      },
+    });
+    const field = h("div", { class: "field field-choice field-id eui-control" }, [
+      label,
+      h("div", { class: "select-wrap" }, [select, icon("back")]),
+    ]);
+    const say = (text) => this.say(text);
+    // What dashboard.js gives a query's result to (the same calls a component gets).
+    this.lists.set(p.name, {
+      body: h("div"),
+      hasContent: false,
+      setLoading() {
+        field.classList.add("is-updating");
+      },
+      done() {
+        field.classList.remove("is-updating");
+      },
+      setResult(res) {
+        this.done();
+        if (!res || res.error) {
+          this.setError(res && res.error);
+          return;
+        }
+        const rows = Array.isArray(res.rows) ? res.rows : [];
+        const seen = new Set();
+        options = [];
+        for (const r of rows) {
+          if (!Array.isArray(r) || r[0] === null || r[0] === undefined || typeof r[0] === "object") continue;
+          const value = String(r[0]);
+          if (seen.has(value)) continue;
+          seen.add(value);
+          const shown = r.length > 1 && r[1] !== null && r[1] !== undefined ? display(null, r[1]) : value;
+          options.push({ value, label: shown });
+        }
+        this.hasContent = true;
+        draw();
+      },
+      setError(err) {
+        this.done();
+        say(`${p.label}: the list could not be loaded. ${(err && err.message) || ""}`.trim());
+      },
+      showEmpty() {
+        this.done();
+        options = [];
+        draw();
+      },
+    });
+    return field;
   }
 
   /** Show a problem with a value the server refused. */

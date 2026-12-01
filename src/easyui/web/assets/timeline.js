@@ -7,7 +7,10 @@ import { h, fill, icon, prefersReducedMotion } from "./dom.js";
 import { Frame, humanize, scrollCue } from "./components.js";
 import { display, NULL_TEXT } from "./format.js";
 import { onThemeChange } from "./theme.js";
-import { chartStyle, loadECharts, RENDERER, withAlpha } from "./charts.js";
+import { chartStyle, loadECharts, RENDERER, withAlpha, ZOOM_MIN_POINTS, zoomHint } from "./charts.js";
+import { Zoomer } from "./zoom.js";
+
+const MINUTE_MS = 60000;
 
 const WALL_TIME = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?)?/;
 
@@ -132,6 +135,7 @@ export class Timeline extends Frame {
           });
           this.resizer.observe(this.canvas);
         }
+        this.setupZoom();
         this.redraw();
       })
       .catch(() => {
@@ -155,17 +159,79 @@ export class Timeline extends Frame {
       attrs: { "aria-pressed": "false", "aria-label": `View ${label} as a table` },
       on: { click: () => this.toggleTable() },
     }, [icon("table"), h("span", { text: "View as table" })]);
-    fill(this.body, this.legend, this.stage, this.tableHost, h("div", { class: "c-foot" }, [h("span"), this.toggle]));
+    fill(this.body, this.legend, this.stage, this.tableHost, h("div", { class: "c-foot" }, [h("span"), zoomHint(), this.toggle]));
+  }
+
+  // ---- zoom -------------------------------------------------------------
+
+  setupZoom() {
+    const { spans, from, to } = this.data;
+    if (this.comp.zoom === false || spans.length < ZOOM_MIN_POINTS || !(to > from)) {
+      if (this.zoomer) this.zoomer.destroy();
+      this.zoomer = null;
+      return;
+    }
+    const bounds = { min: from, max: to };
+    const least = Math.min(to - from, 10 * MINUTE_MS);
+    if (this.zoomer) {
+      this.zoomer.setBounds(bounds, least);
+      return;
+    }
+    this.zoomer = new Zoomer({
+      el: this.canvas,
+      stage: this.stage,
+      bounds,
+      least,
+      label: this.comp.title || "the timeline",
+      plotRect: () => this.plotRect(),
+      onChange: () => this.applyWindow(),
+      describe: (win) => this.windowText(win),
+    });
+  }
+
+  /** The part of the period shown: the whole of it, or the zoom window. */
+  shownRange() {
+    const { from, to } = this.data;
+    if (!this.zoomer || !this.zoomer.zoomed) return { lo: from, hi: to };
+    return { lo: this.zoomer.win.lo, hi: this.zoomer.win.hi };
+  }
+
+  windowText(win) {
+    const long = win.hi - win.lo > 2 * 86400000;
+    return long
+      ? `${display("date", new Date(win.lo).toISOString())} to ${display("date", new Date(win.hi).toISOString())}`
+      : `${hhmm(win.lo)} to ${hhmm(win.hi)}`;
+  }
+
+  plotRect() {
+    try {
+      const grid = this.chart.getModel().getComponent("grid", 0).coordinateSystem.getRect();
+      return { left: grid.x, right: grid.x + grid.width, top: grid.y, bottom: grid.y + grid.height };
+    } catch {
+      return { left: 0, right: this.canvas.clientWidth, top: 0, bottom: this.canvas.clientHeight };
+    }
+  }
+
+  /** Labels by date over more than two days in view, else by time of day. */
+  timeLabel(range) {
+    const long = range.hi - range.lo > 2 * 86400000;
+    return (v) => (long ? display("date", Math.floor(v / 1000)).replace(/ \d{4}$/, "") : hhmm(v));
+  }
+
+  applyWindow() {
+    if (!this.chart || !this.data) return;
+    const range = this.shownRange();
+    this.chart.setOption({ xAxis: { min: range.lo, max: range.hi, axisLabel: { formatter: this.timeLabel(range) } } });
   }
 
   option() {
     const p = chartStyle(this.canvas);
     this.look = p;
-    const { spans, lanes, from, to } = this.data;
+    const { spans, lanes } = this.data;
+    const shown = this.shownRange();
     const colour = (cat) => p.series[Math.max(0, lanes.indexOf(cat)) % p.series.length];
     const radius = Math.min(p.barRadius, 4);
     const echarts = this.echarts;
-    const long = to - from > 2 * 86400000;
     const axisLabel = { color: p.label, fontSize: p.fontSize, fontFamily: p.font };
     const gridLine = p.gridStyle === "none" ? { show: false }
       : { show: true, lineStyle: { color: p.grid, width: 1, type: p.gridStyle === "dotted" ? [1, 4] : p.gridStyle === "dashed" ? [4, 4] : "solid" } };
@@ -178,8 +244,8 @@ export class Timeline extends Frame {
       grid: { left: 2, right: Math.round(p.fontSize * 1.6), top: 4, bottom: 2, containLabel: true },
       xAxis: {
         type: "time",
-        min: from,
-        max: to,
+        min: shown.lo,
+        max: shown.hi,
         axisLine: { show: false },
         axisTick: { show: false },
         splitLine: gridLine,
@@ -187,7 +253,7 @@ export class Timeline extends Frame {
           ...axisLabel,
           hideOverlap: true,
           margin: Math.round(p.fontSize * 0.9),
-          formatter: (v) => (long ? display("date", Math.floor(v / 1000)).replace(/ \d{4}$/, "") : hhmm(v)),
+          formatter: this.timeLabel(shown),
         },
       },
       yAxis: {
@@ -322,6 +388,8 @@ export class Timeline extends Frame {
     this.data = null;
     if (this.resizer) this.resizer.disconnect();
     this.resizer = null;
+    if (this.zoomer) this.zoomer.destroy();
+    this.zoomer = null;
     if (this.chart) this.chart.dispose();
     this.chart = null;
     this.canvas = null;

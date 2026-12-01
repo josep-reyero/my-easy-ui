@@ -654,6 +654,64 @@ a {
   font-size: var(--eui-size-s);
 }
 
+/* A page opened by links (menu: false): the way back to the page it was opened from. */
+.dash-back {
+  padding-top: clamp(16px, 3vw, 36px);
+  font-size: var(--eui-size-s);
+}
+
+.dash-back + .dash-head {
+  padding-top: 6px;
+}
+
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: -4px;
+  padding: 2px 6px 2px 2px;
+  border-radius: 6px;
+  color: var(--eui-accent-text);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.back-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.back-link .icon,
+.pick-back .icon {
+  width: 1.05em;
+  height: 1.05em;
+}
+
+/* No thing to show yet (an id), or the one asked for is not there. */
+.pick-notice {
+  margin-top: 24px;
+  padding: 16px 18px;
+  border-radius: 12px;
+  background: var(--eui-accent-soft, var(--eui-grid));
+  max-width: 48rem;
+}
+
+.pick-title {
+  font-weight: 600;
+}
+
+.pick-hint {
+  margin-top: 4px;
+  color: var(--eui-muted);
+  font-size: var(--eui-size-s);
+}
+
+.pick-notice .pick-back {
+  margin-top: 8px;
+  color: var(--eui-accent-text);
+  font-size: var(--eui-size-s);
+}
+
 /* ---- rows ------------------------------------------------------------ */
 
 .rows {
@@ -1205,6 +1263,80 @@ a {
   margin-top: 12px;
 }
 
+/* ---- zoom -------------------------------------------------------------- */
+
+/* A chart that can be zoomed: sideways gestures are the chart's, up and down still scrolls the page. */
+.chart.is-zoomable {
+  touch-action: pan-y;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+@media (pointer: fine) {
+  .chart.is-zoomable {
+    cursor: crosshair;
+  }
+}
+
+/* The part being dragged across, before it is zoomed to. */
+.zoom-select {
+  position: absolute;
+  top: var(--zoom-top, 0);
+  left: var(--zoom-left, 0);
+  z-index: 1;
+  width: var(--zoom-width, 0);
+  height: var(--zoom-height, 100%);
+  border-inline: 1px solid var(--eui-accent);
+  background: color-mix(in srgb, var(--eui-accent) 14%, transparent);
+  pointer-events: none;
+}
+
+.zoom-reset {
+  position: absolute;
+  top: 0;
+  right: 4px;
+  z-index: 3;
+  min-height: 28px;
+  padding: 3px 10px;
+  border: 1px solid var(--eui-border);
+  border-radius: 999px;
+  background: var(--eui-surface);
+  color: var(--eui-text);
+  font: inherit;
+  font-size: var(--eui-size-xs);
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.zoom-reset:hover {
+  border-color: var(--eui-accent);
+  color: var(--eui-accent-text);
+}
+
+/* How to go on, while zoomed: the words for a mouse or for touch. */
+.zoom-hint {
+  display: none;
+}
+
+.is-zoomed > .c-foot .zoom-hint {
+  display: block;
+}
+
+.zoom-hint-touch {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .zoom-hint-fine {
+    display: none;
+  }
+
+  .zoom-hint-touch {
+    display: inline;
+  }
+}
+
 /* ---- tables ---------------------------------------------------------- */
 
 /* A fade on the right edge while a table has more columns off to the side. */
@@ -1301,6 +1433,66 @@ td.is-null {
   color: var(--eui-muted);
 }
 
+/* Rows that open another dashboard (row_link): every cell is a link to the same place, so the whole row is
+   one target; the first cell's link is the one the keyboard and screen readers meet. A column's own link
+   (columns: - {column, link}) is a plain link in its cell. */
+td.has-link {
+  padding: 0;
+}
+
+.row-link {
+  display: block;
+  padding: 9px 14px;
+  color: inherit;
+  text-decoration: none;
+}
+
+td.has-link:first-child .row-link {
+  padding-left: 0;
+}
+
+td.has-link:last-child .row-link {
+  padding-right: 0;
+}
+
+td.has-link:first-child .row-link .cell-text {
+  color: var(--eui-accent-text);
+  font-weight: 500;
+}
+
+tr.is-linked:hover td:first-child .cell-text {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+tr.is-linked:focus-within > * {
+  background: color-mix(in srgb, var(--eui-accent-soft, var(--eui-grid)) 55%, transparent);
+}
+
+.row-link:focus-visible {
+  outline-offset: -2px;
+}
+
+td.has-link .cell-link {
+  display: inline-block;
+  padding: 9px 0;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+td.has-link:not(:first-child) .cell-link {
+  margin: 0 14px;
+}
+
+td.has-link:last-child .cell-link {
+  margin-right: 0;
+}
+
+.cell-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 /* Tables in a narrow component (phone: cards, the default): each row is a small card of "label  value"
    lines, the first column as its heading. No sideways scrolling; sorting is a wide-screen feature. The
    component's own width decides (a table in half of a wide screen gets cards too). */
@@ -1364,6 +1556,76 @@ td.is-null {
 
   .t-cards td:first-child::before {
     content: none;
+  }
+
+  /* A card that opens another dashboard: each line is part of the link, label and value alike. */
+  .t-cards td.has-link {
+    display: block;
+    padding: 0;
+  }
+
+  .t-cards td.has-link::before {
+    content: none;
+  }
+
+  .t-cards .row-link,
+  .t-cards td.has-link:first-child .row-link,
+  .t-cards td.has-link:last-child .row-link {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 16px;
+    padding: 2px 0;
+  }
+
+  .t-cards td.has-link:first-child .row-link {
+    padding-bottom: 4px;
+  }
+
+  .t-cards td.has-link:not(:first-child) .row-link::before {
+    content: attr(data-label);
+    flex: none;
+    max-width: 50%;
+    color: var(--eui-muted);
+    font-size: var(--eui-size-xs);
+    font-weight: 400;
+    text-align: left;
+  }
+
+  .t-cards tr.is-linked {
+    position: relative;
+  }
+
+  .t-cards tr.is-linked:hover > *,
+  .t-cards tr.is-linked:focus-within > * {
+    background: none;
+  }
+
+  .t-cards tr.is-linked:hover,
+  .t-cards tr.is-linked:focus-within {
+    background: color-mix(in srgb, var(--eui-accent-soft, var(--eui-grid)) 55%, transparent);
+  }
+
+  .t-cards td.has-link .cell-link {
+    padding: 0;
+    margin: 0;
+  }
+
+  .t-cards td.has-link:not(:first-child):has(.cell-link) {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 16px;
+    padding: 2px 0;
+  }
+
+  .t-cards td.has-link:not(:first-child):has(.cell-link)::before {
+    content: attr(data-label);
+    flex: none;
+    max-width: 50%;
+    color: var(--eui-muted);
+    font-size: var(--eui-size-xs);
+    text-align: left;
   }
 }
 
