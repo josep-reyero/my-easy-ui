@@ -43,6 +43,9 @@ allowed, the closest match), and the server re-checks everything before it shows
 - A shared copy (`easy-ui export`) holds only what the chosen dashboards show for one set of
   control values (only the columns and rows the components show): no SQL, no tables, nothing of
   the sign-in. The command lists exactly what is in it.
+- A change made on a server without a deploy (a *live change*, from the project's dashboards key)
+  passes the same checks against the same data copy, can add no table, font, SVG picture or link
+  host, and is always named as such in the page's top bar.
 
 ## Try the demo
 
@@ -82,6 +85,7 @@ columns = { date = "text", steps = "integer" }
 accent = "#2f6fdf"               # optional
 dashboards = ["overview"]        # optional: menu order; the first is the landing page
 refresh_after = ["fitness-garmin.sync"]  # optional, read by mes: jobs after which it runs easy-ui data build
+# live = "immediate"             # optional: a dashboards key may change the dashboards on the server (default "off")
 # tables = ["days"]              # optional: fewer tables for the dashboards than the default
 ```
 
@@ -124,6 +128,20 @@ stay as they are (the command says so), and `easy-ui rollback N --restore-files`
 files back so you can edit from there. A version keeps the composed dashboards (with each app's
 sections in place), which file and app each piece came from, and the project's own files;
 `--restore-files` puts back only the project's own files (an app's files are the app's).
+
+**Live changes.** On a server, an agent holding the project's dashboards key can change the
+dashboards at once, without a deploy, when the project allows it (`[ui] live = "immediate"`; the
+default, `"off"`, refuses every such change). **[my-easy-software](https://github.com/josep-reyero/my-easy-software)**
+sends the files (`mes dashboards push`); on the server `easy-ui live push` checks them against the
+real data in a sandbox, with every check of `easy-ui validate` and a few more (no font, SVG
+picture or link host the release does not have), and publishes them as a *live layer* that
+replaces the project's own dashboard files. Every change is a numbered revision with the key's
+name; any earlier one is one command away (`easy-ui live rollback`); a deploy merges the live
+changes with the project's files, file by file, and ends the live layer once the repository holds
+them (`mes dashboards pull`, then commit). While a live change is shown, easy-ui's top bar says so
+("Live edit · coach-laptop · 1 Dec 09:14") in a marker no stylesheet can hide or restyle. A
+dashboards key can read everything the dashboards can show, and nothing else. Setting
+`live = "off"` and deploying stops every dashboards key. See [docs/LIVE.md](docs/LIVE.md).
 
 **Passkeys.** After the first sign-in with the password, the page offers to add a passkey
 (**Sign-in** in the header: add, name and remove passkeys, switch password sign-in off, make
@@ -328,6 +346,13 @@ nothing private. `easy-ui serve --no-offline-shell` switches it off: phones then
 that deletes its copy and removes itself. Shared copies, the preview and pictures never register
 it.
 
+**The iPhone app.** "Dashboards" is a small native app that shows every project you list, full
+screen and behind Face ID. Your Mac builds it with Xcode and puts it on your iPhone with a free
+Apple account (`easy-ui ios`, run by your agent; no App Store). It signs in through the system's
+sign-in sheet with your passkey and then holds a view-only session ("iPhone app" under **Signed
+in on**). A free account makes the app stop after 7 days unless the Mac installs it again, so the
+home-screen app above stays the one that always works. See [docs/IOS.md](docs/IOS.md).
+
 **Signed in on.** **Sign-in** in the header lists every browser and app signed in to the
 dashboards, how and when each signed in and when it was last used, with Remove on each of the
 others (like the other sign-in changes: within 10 minutes of signing in, and confirmed with a
@@ -363,8 +388,10 @@ On your own computer:
   `easy-ui` only reads it.
 - easy-ui's own folder (the *ui folder*): `~/.local/state/mes/<project>/ui/` (`MES_STATE_HOME`
   changes the base; `EASYUI_STATE_HOME`, mostly for tests, makes it `$EASYUI_STATE_HOME/<project>/`), with `data/` (the dashboard data copies and the
-  `current` link), `specs/` (published dashboard versions) and `project.json` (the name, title,
-  accent and menu order, so the server never needs `project.toml`). To start over, delete that folder.
+  `current` link), `specs/` (published dashboard versions and `history.jsonl`, every switch of
+  the version shown), `live/` (live changes and their revisions, when there are any; see
+  [docs/LIVE.md](docs/LIVE.md)) and `project.json` (the name, title, accent, menu order and
+  `[ui] live`, so the server never needs `project.toml`). To start over, delete that folder.
 - The sign-in folder (password hash, passkeys, recovery codes, sessions), beside the ui folder:
   `~/.local/state/mes/<project>/auth/` (with `EASYUI_STATE_HOME`, for tests, inside the ui folder:
   `$EASYUI_STATE_HOME/<project>/auth/`; `--auth-dir PATH` names another one). The commands that use it refuse a sign-in folder that is
@@ -380,6 +407,7 @@ On a server (`MES_ROOT=/var/lib/mes`, set by **[my-easy-software](https://github
 | `/var/lib/mes/<p>` | `root` : `root` | 0711 | only root may add, rename or replace what is in it |
 | `/var/lib/mes/<p>/data` | (**[my-easy-software](https://github.com/josep-reyero/my-easy-software)**) | | the project's own data; the web account cannot enter |
 | `/var/lib/mes/<p>/ui`, `ui/data`, `ui/specs` | `mes-<p>` : `mes-<p>-web` | 2750 | written by the jobs (`data build`, `publish`), read by the web account |
+| `/var/lib/mes/<p>/ui/live` | `mes-<p>` : `mes-<p>` | 0700 | live changes and their revisions (`easy-ui live`); the web account cannot enter |
 | `/var/lib/mes/<p>/auth` | `mes-<p>-web` : `mes-<p>-web` | 0700 | the sign-in, written only by the web account; beside `ui/`, never inside it |
 
 `data build` and `publish` keep what they write readable by that group whatever the umask. The
@@ -397,7 +425,9 @@ sandbox, publishing with versions and rollback, the server with passkeys, passwo
 codes, the browser page, chart zoom, pages for one thing opened from a table's rows, themes and
 project stylesheets, the preview, static exports, pictures, the systemd files,
 dashboards, sections and looks contributed by a project's apps, the dashboards as a home-screen
-app on a phone, and the list of signed-in browsers and apps. Known
+app on a phone, the list of signed-in browsers and apps, live changes on a server (`easy-ui live`,
+revisions, the merge on deploy and the marker), the iPhone app's sign-in on the server, and the
+`easy-ui ios` command with the app's code. Known
 limits: formatting is English-style only (`1,234.5`, `14 Mar 2026`); charts space points evenly
 (one per row; missing days and weeks of a regular daily or weekly series become gaps), which
 suits daily and weekly series and samples taken at a steady rate; a zoom belongs to the open page
@@ -406,7 +436,10 @@ dashboards; a browser that has never signed in can be
 kept from signing in *with the password* by someone on the private network who keeps sending
 wrong passwords (passkeys and recovery codes are not affected); passkeys need `localhost` or
 HTTPS and work only on the configured web addresses; a shared copy shows one set of control values. Tested with Chromium; not yet with Safari
-or Firefox, nor on a real phone's home screen; the systemd files are checked by tests, not yet on a real server.
+or Firefox, nor on a real phone's home screen; the systemd files and live changes are checked by tests, not yet on a real server.
+The iPhone app builds with Xcode for the iOS Simulator (unsigned) and its Swift tests pass there;
+it has not been signed or installed on a phone yet, so those steps of `easy-ui ios` are tested with
+a fake Xcode only.
 
 ## Installing
 

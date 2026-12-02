@@ -8,6 +8,7 @@ configured addresses, before the catch-all page route, and without counting as u
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import socket
 import struct
@@ -149,12 +150,61 @@ def test_manifest_needs_no_session_and_names_no_dashboard(env):
     assert "set-cookie" not in r.headers
 
 
-def test_manifest_takes_the_published_background_and_falls_back_to_the_default(env):
+def _accent(c, accent=None, **changes):
+    """The project's [ui] accent (or title) changes (a publish of the app's settings): the public answers
+    follow it."""
+    st = c.app.easyui
+    st.config = dataclasses.replace(st.config, **({"accent": accent} if accent else {}), **changes)
+
+
+def test_the_public_files_hold_only_the_title_and_accent_and_never_read_the_published_look(env, monkeypatch):
+    env.source.colors.update(background="#101820", accent="#ff00ff", text="#123456")
+    read = []
+    monkeypatch.setattr(env.source, "styles", lambda: read.append(1))
     c = env.client()
-    assert c.get("/manifest.webmanifest").json()["background_color"] == webapp.DEFAULT_BACKGROUND
-    env.source.colors["background"] = "#101820"
     m = c.get("/manifest.webmanifest").json()
-    assert m["background_color"] == m["theme_color"] == "#101820"
+    assert m["background_color"] == m["theme_color"] == webapp.DEFAULT_BACKGROUND
+    assert m == webapp.manifest(SimpleNamespace(**env.cfg.public()), None)
+    for path in webapp.ICONS:
+        r = c.get("/" + path)
+        assert r.content == webapp.icon(*webapp.ICONS[path], SimpleNamespace(**env.cfg.public()), None)
+    assert read == []                                   # the published look is not public, and never read here
+
+
+def test_the_manifest_is_made_once_and_kept(env, monkeypatch):
+    made = []
+    real = webapp.manifest
+    monkeypatch.setattr(webapp, "manifest", lambda cfg, published: made.append(1) or real(cfg, published))
+    c = env.client()
+    for _ in range(5):
+        assert c.get("/manifest.webmanifest").status_code == 200
+    assert len(made) == 1
+    _accent(c, title="Another title")
+    assert c.get("/manifest.webmanifest").status_code == 200 and len(made) == 2
+
+
+def test_public_routes_are_rate_bound_together(env):
+    c = env.client()
+    codes = [c.get(p).status_code for p in ["/manifest.webmanifest", "/sw.js", "/app-icon-192.png"] * 30]
+    assert codes[:server.PUBLIC_BURST] == [200] * server.PUBLIC_BURST
+    assert set(codes[server.PUBLIC_BURST:]) == {429}
+    r = c.get("/manifest.webmanifest")
+    assert r.status_code == 429 and r.headers["retry-after"] == "1"
+    env.mono.advance(1.0)                                 # PUBLIC_RATE more a second
+    got = [c.get("/app-icon-192.png").status_code for _ in range(int(server.PUBLIC_RATE) + 5)]
+    assert got.count(200) == int(server.PUBLIC_RATE)
+
+
+def test_the_page_folder_is_not_read_on_every_request(env, monkeypatch):
+    walks = []
+    real = server._web_fingerprint
+    monkeypatch.setattr(server, "_web_fingerprint", lambda d: walks.append(1) or real(d))
+    c = env.client()
+    for _ in range(10):
+        assert c.get("/sw.js").status_code == 200
+    assert len(walks) == 1
+    env.mono.advance(server.WORKER_RECHECK_SECONDS)
+    assert c.get("/sw.js").status_code == 200 and len(walks) == 2
 
 
 def test_manifest_survives_a_damaged_published_look(env, monkeypatch):
@@ -173,7 +223,7 @@ def test_manifest_etag_gives_304(env):
     r = c.get("/manifest.webmanifest")
     again = c.get("/manifest.webmanifest", headers={"if-none-match": r.headers["etag"]})
     assert again.status_code == 304 and again.content == b"" and again.headers["etag"] == r.headers["etag"]
-    env.source.colors["background"] = "#202020"
+    _accent(c, title="Another title")
     changed = c.get("/manifest.webmanifest", headers={"if-none-match": r.headers["etag"]})
     assert changed.status_code == 200 and changed.headers["etag"] != r.headers["etag"]
 
@@ -216,7 +266,7 @@ def test_icons_are_kept_at_most_four_and_made_again_when_the_accent_changes(env,
             assert c.get("/" + path).status_code == 200
     assert len(made) == 4 and len(st.icons) == 4
     first = c.get("/app-icon-192.png")
-    env.source.colors["accent"] = "#8a3ffc"
+    _accent(c, "#8a3ffc")
     second = c.get("/app-icon-192.png", headers={"if-none-match": first.headers["etag"]})
     assert second.status_code == 200 and second.content != first.content
     assert len(made) == 5 and len(st.icons) == 1  # the old colours' icons were dropped
@@ -248,6 +298,7 @@ def test_service_worker_is_made_again_when_the_page_code_changes(env):
     assert c.get("/sw.js", headers={"if-none-match": first.headers["etag"]}).status_code == 304
     (env.web_dir / "assets" / "app.js").write_text("console.log('a newer page');\n")
     (env.web_dir / "assets" / "theme.js").write_text("// one more file\n")
+    env.mono.advance(server.WORKER_RECHECK_SECONDS)       # the folder is looked at again at most this often
     second = c.get("/sw.js", headers={"if-none-match": first.headers["etag"]})
     assert second.status_code == 200 and second.headers["etag"] != first.headers["etag"]
     assert "assets/theme.js" in second.text and webapp.shell_version(env.web_dir) in second.text

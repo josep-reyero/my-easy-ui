@@ -1,0 +1,7 @@
+{
+  "info" : {"commandType" : "devicectl.device.info.details", "jsonVersion" : 2, "outcome" : "success"},
+  "result" : {
+    "deviceProperties" : {"developerModeStatus" : "disabled", "name" : "Example iPhone", "osVersionNumber" : "18.1"},
+    "hardwareProperties" : {"platform" : "iOS", "udid" : "00008120-000A1B2C3D4E5F60"}
+  }
+}

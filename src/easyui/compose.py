@@ -6,7 +6,9 @@ Where dashboards come from, in discovery order:
 
 1. each app in ``[project] apps`` order, each slug in its ``[ui] dashboards``
    order: ``<app folder>/dashboards/<slug>.yaml``;
-2. the project's ``ui/dashboards/*.yaml`` (by file name).
+2. the project's ``ui/dashboards/*.yaml`` (by file name). When the server shows
+   a live layer (``easyui.publish``), its ``dashboards/`` and ``sections/`` take
+   the place of the project's ``ui/dashboards/`` and ``ui/sections/`` as a whole.
 
 A project file replaces an app's dashboard with the same name (a note, not a
 warning). Two apps shipping the same name is an error unless the project has
@@ -39,9 +41,13 @@ Public API
     ``to_dict()``.
 ``Composition`` (dataclass): ``dashboards`` (discovery order), ``order`` (menu order), ``problems`` (errors not
     tied to one dashboard), ``warnings``, ``notes``, ``project_files`` (the project's own dashboard and sections
-    files), ``apps``; ``ok``, ``errors()``, ``get(slug)``, ``to_dict()`` (the ``easy-ui compose --json`` shape).
-``compose(config, *, bundle_path=None, vary=True, apps=None) -> Composition``  never raises for file mistakes
-    (they are problems); raises ``ConfigError`` when the project or an app.toml cannot be read.
+    files, ``rel`` always ``ui/dashboards/...`` or ``ui/sections/...``), ``apps``, ``app_files`` (the apps'
+    dashboard and sections files); ``ok``, ``errors()``, ``get(slug)``, ``to_dict()`` (the ``easy-ui compose
+    --json`` shape).
+``compose(config, *, bundle_path=None, vary=True, apps=None, project_dir=None, project_label="ui") -> Composition``
+    never raises for file mistakes (they are problems); raises ``ConfigError`` when the project or an app.toml
+    cannot be read. ``project_dir`` composes from another project layer than ``ui/`` (a live layer's folder,
+    ``dashboards/`` and ``sections/`` inside it), named ``project_label`` in problems.
 ``dump(data, sources=()) -> str``   a composed dashboard as YAML text.
 ``check_sections_text(text, *, file, prefix=None) -> (errors, warnings)``   a sections file on its own.
 ``register(subparsers)``  ``easy-ui compose`` and ``easy-ui dashboards``.
@@ -130,6 +136,7 @@ class Composition:
     notes: list[str] = field(default_factory=list)
     project_files: list[Part] = field(default_factory=list)
     apps: tuple[Any, ...] = ()
+    app_files: list[Part] = field(default_factory=list)  # the apps' dashboard and sections files, as read
 
     @property
     def ok(self) -> bool:
@@ -178,18 +185,21 @@ def _sha(data: bytes) -> str:
 
 
 def _read_project(config: Any, folder: str, name_re: re.Pattern[str], problems: list[dict[str, Any]],
-                  notes: list[str]) -> dict[str, Part]:
+                  notes: list[str], *, project_dir: Path | None = None, label: str = "ui") -> dict[str, Part]:
+    """The project layer's files of one kind; ``rel`` is always ``ui/<folder>/<name>`` (where they belong in a
+    project), whichever folder they were read from."""
     from easyui import publish  # noqa: PLC0415 - publish uses this module
 
-    ui = Path(config.app_dir) / "ui"
+    ui = Path(config.app_dir) / "ui" if project_dir is None else Path(project_dir)
     d = ui / folder
     for p in (ui, d):
         if p.is_symlink():
-            label = paths.display_path(p, config.app_dir)
-            problems.append(_problem(label, f"{label} is a link, so easy-ui does not read dashboards through it.",
+            shown = paths.display_path(p, config.app_dir) if project_dir is None else \
+                (label if p == ui else f"{label}/{folder}")
+            problems.append(_problem(shown, f"{shown} is a link, so easy-ui does not read dashboards through it.",
                                      "Make it a real folder inside the project."))
             return {}
-    files, probs, nts = publish.read_dashboard_dir(d, label_prefix=f"ui/{folder}/", name_re=name_re)
+    files, probs, nts = publish.read_dashboard_dir(d, label_prefix=f"{label}/{folder}/", name_re=name_re)
     problems.extend(probs)
     notes.extend(nts)
     return {f.slug: Part(f.label, "project", f"ui/{folder}/{f.name}", f.data, f.sha256) for f in files}
@@ -635,16 +645,23 @@ def dump(data: Any, sources: list[str] | tuple[str, ...] = ()) -> str:
 # ---------------------------------------------------------------- the whole project
 
 
-def compose(config: Any, *, bundle_path: Path | None = None, vary: bool = True, apps: Any = None) -> Composition:
-    """Every final dashboard of the project, composed and checked (against the data when ``bundle_path`` is given)."""
+def compose(config: Any, *, bundle_path: Path | None = None, vary: bool = True, apps: Any = None,
+            project_dir: Path | None = None, project_label: str = "ui") -> Composition:
+    """Every final dashboard of the project, composed and checked (against the data when ``bundle_path`` is given).
+
+    The project layer is the project's ``ui/`` folder, or ``project_dir`` (a live layer's files, laid out the same
+    way); ``project_label`` is how its files are named in problems (``"ui"`` gives ``ui/dashboards/x.yaml``).
+    """
     out = Composition()
     apps = tuple(config.apps if apps is None else apps)
     out.apps = apps
-    project_dash = _read_project(config, "dashboards", spec.SLUG_RE, out.problems, out.notes)
+    project_dash = _read_project(config, "dashboards", spec.SLUG_RE, out.problems, out.notes,
+                                 project_dir=project_dir, label=project_label)
     first = len(out.problems)
-    project_sec = _read_project(config, "sections", OVERRIDE_RE, out.problems, out.notes)
+    project_sec = _read_project(config, "sections", OVERRIDE_RE, out.problems, out.notes,
+                                project_dir=project_dir, label=project_label)
     for prob in out.problems[first:]:  # a file name that is not <app name>.<dashboard>: name the right one
-        stem = str(prob.get("file", "")).removeprefix("ui/sections/").removesuffix(".yaml")
+        stem = str(prob.get("file", "")).removeprefix(f"{project_label}/sections/").removesuffix(".yaml")
         better = _override_name(stem, apps)
         if better:
             prob["hint"] = f"Rename it to ui/sections/{better}.yaml."
@@ -665,13 +682,16 @@ def compose(config: Any, *, bundle_path: Path | None = None, vary: bool = True, 
                 if isinstance(got, dict):
                     out.problems.append(got)
                     continue
-                app_dash.setdefault(slug, []).append((app, Part(app.file_label(rel), app.name, rel, got, _sha(got))))
+                part = Part(app.file_label(rel), app.name, rel, got, _sha(got))
+                out.app_files.append(part)
+                app_dash.setdefault(slug, []).append((app, part))
             for slug, rel in app.contributes:
                 got = folder.read(rel, MAX_FILE_BYTES, "a sections file")
                 if isinstance(got, dict):
                     out.problems.append(got)
                     continue
                 app_sec[(app.name, slug)] = Part(app.file_label(rel), app.name, rel, got, _sha(got))
+                out.app_files.append(app_sec[(app.name, slug)])
     for slug in project_dash:
         if slug not in discovered:
             discovered.append(slug)

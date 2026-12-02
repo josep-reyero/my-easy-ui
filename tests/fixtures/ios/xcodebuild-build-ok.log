@@ -1,0 +1,15 @@
+Command line invocation:
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -project <dir>/EasyDashboards.xcodeproj -scheme EasyDashboards build
+
+CompileSwift normal arm64 <dir>/EasyDashboards/EasyDashboardsApp.swift (in target 'EasyDashboards' from project 'EasyDashboards')
+    cd <dir>
+
+Ld <dir>/build/Build/Products/Release-iphoneos/EasyDashboards.app/EasyDashboards normal (in target 'EasyDashboards' from project 'EasyDashboards')
+    cd <dir>
+
+CodeSign <dir>/build/Build/Products/Release-iphoneos/EasyDashboards.app (in target 'EasyDashboards' from project 'EasyDashboards')
+    cd <dir>
+    Signing Identity:     "Apple Development: Example Owner (QWERTY1234)"
+    Provisioning Profile: "iOS Team Provisioning Profile: org.example.dashboards"
+
+** BUILD SUCCEEDED **

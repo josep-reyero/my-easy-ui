@@ -1,0 +1,4 @@
+Prepare packages
+
+/tmp/example/EasyDashboards.xcodeproj: error: Signing for "EasyDashboards" requires a development team. Select a development team in the Signing & Capabilities editor. (in target 'EasyDashboards' from project 'EasyDashboards')
+** BUILD FAILED **

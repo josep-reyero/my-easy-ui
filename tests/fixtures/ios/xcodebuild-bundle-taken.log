@@ -1,0 +1,2 @@
+/tmp/example/EasyDashboards.xcodeproj: error: Failed Registering Bundle Identifier: The app identifier "org.example.dashboards" cannot be registered to your development team because it is not available. Change your bundle identifier to a unique string to try again. (in target 'EasyDashboards' from project 'EasyDashboards')
+** BUILD FAILED **

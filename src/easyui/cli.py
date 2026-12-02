@@ -10,6 +10,8 @@ be loaded its commands still exist and explain that they are not available:
 - ``easyui.publish``: ``publish``, ``versions``, ``rollback``, ``preview``, ``units``
 - ``easyui.export``: ``export``
 - ``easyui.screenshot``: ``screenshot``
+- ``easyui.live``: ``live`` (the live layer on a server)
+- ``easyui.ios``: ``ios`` (the iPhone app, on the owner's Mac)
 
 Contract for a feature module
 -----------------------------
@@ -74,7 +76,8 @@ from easyui import __version__, appconfig, bundle, formats, paths, spec
 from easyui.appconfig import AppConfig
 from easyui.errors import EasyUIError, NotAvailable, NotFound, Refused, UsageError
 
-COMMAND_MODULES = ("easyui.server", "easyui.sessionscli", "easyui.publish", "easyui.export", "easyui.screenshot")
+COMMAND_MODULES = ("easyui.server", "easyui.sessionscli", "easyui.publish", "easyui.export", "easyui.screenshot",
+                   "easyui.live", "easyui.ios")
 PLANNED_COMMANDS: dict[str, dict[str, str]] = {
     "easyui.server": {
         "serve": "Run the dashboard server for this project.",
@@ -99,6 +102,12 @@ PLANNED_COMMANDS: dict[str, dict[str, str]] = {
     },
     "easyui.screenshot": {
         "screenshot": "Take a picture of a dashboard with a locally installed Chromium.",
+    },
+    "easyui.live": {
+        "live": "Change the dashboards on the server on the spot (the live layer): push, status, pull, rollback.",
+    },
+    "easyui.ios": {
+        "ios": "Build the Dashboards iPhone app on this Mac and put it on your iPhone.",
     },
 }
 
@@ -430,7 +439,7 @@ def build_parser() -> tuple[ArgumentParser, list[str]]:
     compose.register(sub)
 
     problems: list[str] = []
-    for module in COMMAND_MODULES:
+    for module in dict.fromkeys(COMMAND_MODULES):  # each module once, even when a caller added it again
         try:
             mod = importlib.import_module(module)
             mod.register(sub)

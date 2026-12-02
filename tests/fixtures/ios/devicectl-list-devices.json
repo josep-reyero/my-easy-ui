@@ -1,0 +1,55 @@
+{
+  "info" : {
+    "arguments" : ["devicectl", "list", "devices", "--json-output", "/tmp/out.json"],
+    "commandType" : "devicectl.list.devices",
+    "jsonVersion" : 2,
+    "outcome" : "success",
+    "version" : "397.21"
+  },
+  "result" : {
+    "devices" : [
+      {
+        "capabilities" : [{"featureIdentifier" : "com.apple.coredevice.feature.installapp", "name" : "Install Application"}],
+        "connectionProperties" : {
+          "authenticationType" : "manualPairing",
+          "isMobileDeviceOnly" : false,
+          "pairingState" : "paired",
+          "transportType" : "localNetwork",
+          "tunnelState" : "disconnected",
+          "tunnelTransportProtocol" : "tcp"
+        },
+        "deviceProperties" : {
+          "bootState" : "booted",
+          "developerModeStatus" : "enabled",
+          "name" : "Example iPhone",
+          "osBuildUpdate" : "22B83",
+          "osVersionNumber" : "18.1"
+        },
+        "hardwareProperties" : {
+          "deviceType" : "iPhone",
+          "marketingName" : "iPhone 15",
+          "platform" : "iOS",
+          "productType" : "iPhone15,4",
+          "reality" : "physical",
+          "udid" : "00008120-000A1B2C3D4E5F60"
+        },
+        "identifier" : "11111111-2222-3333-4444-555555555555",
+        "visibilityClass" : "default"
+      },
+      {
+        "capabilities" : [],
+        "connectionProperties" : {"pairingState" : "paired", "tunnelState" : "unavailable"},
+        "deviceProperties" : {"name" : "Example Watch"},
+        "hardwareProperties" : {
+          "deviceType" : "appleWatch",
+          "marketingName" : "Apple Watch",
+          "platform" : "watchOS",
+          "reality" : "physical",
+          "udid" : "00008301-000B1B2C3D4E5F60"
+        },
+        "identifier" : "66666666-7777-8888-9999-000000000000",
+        "visibilityClass" : "default"
+      }
+    ]
+  }
+}

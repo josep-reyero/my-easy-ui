@@ -1,0 +1,14 @@
+CompileSwift normal arm64 /tmp/example/EasyDashboards/Views/ProjectView.swift (in target 'EasyDashboards' from project 'EasyDashboards')
+/tmp/example/EasyDashboards/Views/ProjectView.swift:42:17: error: cannot find 'webVeiw' in scope
+        let v = webVeiw
+                ^~~~~~~
+/tmp/example/EasyDashboards/Model/OriginRules.swift:7:5: error: missing return in global function expected to return 'Bool'
+    }
+    ^
+
+** BUILD FAILED **
+
+
+The following build commands failed:
+	SwiftCompile normal arm64 /tmp/example/EasyDashboards/Views/ProjectView.swift (in target 'EasyDashboards' from project 'EasyDashboards')
+(1 failure)

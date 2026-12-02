@@ -1,0 +1,11 @@
+{
+  "error" : {
+    "code" : 10002,
+    "domain" : "com.apple.dt.CoreDeviceError",
+    "userInfo" : {
+      "NSLocalizedDescription" : {"string" : "Failed to install the app on the device."},
+      "NSLocalizedRecoverySuggestion" : {"string" : "Developer Mode is disabled on the device. Enable Developer Mode in Settings."}
+    }
+  },
+  "info" : {"commandType" : "devicectl.device.install.app", "jsonVersion" : 2, "outcome" : "failed"}
+}

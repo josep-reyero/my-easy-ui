@@ -4,9 +4,76 @@
 // has paused password or code sign-in after too many tries (passkeys are never
 // paused).
 
+//
+// Inside the iPhone app (the app sets document.documentElement.dataset.embed = "ios"; presentation only,
+// never a security decision) the sign-in screen is one button that asks the app to open its own sign-in
+// window, where passkeys work. That window opens /app-sign-in: the full sign-in screen (always, even when
+// this browser is signed in already), then "Let the iPhone app show ... on this phone?" with Allow and
+// Cancel (renderAppGrant).
+
 import { h, fill, icon, nextId } from "./dom.js";
 import { api, describe } from "./api.js";
 import { passkeysSupported, getPasskey, passkeyProblem } from "./passkey.js";
+
+// The one link the page gives the app: "open your sign-in window". The app acts on it only when it comes
+// from a tap in the project's own page; nothing else in it is read.
+export const SHELL_SIGN_IN = "easyui-shell://sign-in";
+// The only address the page sends the app back to after Allow (the server makes it; this checks its form).
+const SHELL_SIGNED_IN = /^easyui-shell:\/\/signed-in\?code=[A-Za-z0-9_-]{43}&state=[A-Za-z0-9_-]{16,64}$/;
+const CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
+const STATE = /^[A-Za-z0-9_-]{16,64}$/;
+const CLIENTS = new Set(["ios"]);
+
+/** The page is shown inside the iPhone app (presentation only). */
+export function inApp() {
+  return typeof document !== "undefined" && document.documentElement.dataset.embed === "ios";
+}
+
+/**
+ * The parts of an /app-sign-in link (?challenge=&state=&client=ios): {challenge, state, client}, or null when
+ * one is missing or not in its form (a challenge is 43 base64url characters, a state 16 to 64).
+ */
+export function appLink(search) {
+  let q;
+  try {
+    q = new URLSearchParams(typeof search === "string" ? search : "");
+  } catch {
+    return null;
+  }
+  const challenge = q.get("challenge");
+  const state = q.get("state");
+  const client = q.get("client");
+  if (!challenge || !CHALLENGE.test(challenge) || !state || !STATE.test(state) || !CLIENTS.has(client)) return null;
+  return { challenge, state, client };
+}
+
+/** The address the server sent the app back to, when it is exactly of the expected form; else null. */
+export function signedInAddress(answer) {
+  const r = answer && typeof answer === "object" ? answer.redirect : null;
+  return typeof r === "string" && SHELL_SIGNED_IN.test(r) ? r : null;
+}
+
+function shellLink(text) {
+  const link = h("a", { class: "btn-primary signin-app-link" }, h("span", { text }));
+  link.href = SHELL_SIGN_IN;
+  return link;
+}
+
+function appView(root, title, notice) {
+  // In the app passkeys do not work in the page itself: the app's own sign-in window does them.
+  const button = shellLink("Sign in");
+  fill(root, h("main", { class: "signin", id: "main" }, [
+    h("div", { class: "signin-box" }, [
+      h("h1", { class: "signin-title", text: title }),
+      h("p", { class: "signin-lead", text: notice || "Sign in to see your dashboards." }),
+      h("div", { class: "signin-passkey" }, button),
+      h("p", { class: "signin-foot", text: "The app opens a sign-in window where your passkey or password works." }),
+    ]),
+  ]));
+  document.title = `Sign in – ${title}`;
+  button.focus();
+  return () => {};
+}
 
 function waitText(seconds) {
   if (seconds >= 90) return `${Math.ceil(seconds / 60)} minutes`;
@@ -33,12 +100,14 @@ function previewView(root, title) {
 }
 
 /**
- * renderSignIn(root, {app, ways, notice, preview, onSignedIn(how)}) -> stop()
+ * renderSignIn(root, {app, ways, notice, preview, shell, onSignedIn(how)}) -> stop()
  * ways: {password, password_set, passkeys, passkeys_here, recovery} from GET /api/session.
+ * shell: inside the iPhone app, the one button that opens the app's sign-in window (default: inApp()).
  */
-export function renderSignIn(root, { app, ways, notice, preview = false, onSignedIn }) {
+export function renderSignIn(root, { app, ways, notice, preview = false, shell = inApp(), onSignedIn }) {
   const title = (app && app.title) || "Dashboards";
   if (preview) return previewView(root, title);
+  if (shell) return appView(root, title, notice);
 
   const w = ways || { password: true, passkeys: false, passkeys_here: false, recovery: false };
   const canPasskey = Boolean(w.passkeys && w.passkeys_here && passkeysSupported());
@@ -307,4 +376,111 @@ export function renderSignIn(root, { app, ways, notice, preview = false, onSigne
   if (passkeyButton) passkeyButton.focus();
   else if (passwordInput) passwordInput.focus();
   return () => clearInterval(countdown);
+}
+
+/**
+ * After a sign-in on /app-sign-in: "Let the iPhone app show <title> on this phone?" with Allow and Cancel.
+ * Allow asks the server for the app's one-time code and goes back to the app (also offered as a link, in case
+ * the system waits for a tap). renderAppGrant(root, {app, link, onSignInAgain(notice), assign(url)}) -> stop().
+ */
+export function renderAppGrant(root, { app, link, onSignInAgain, assign = (url) => window.location.assign(url) }) {
+  const title = (app && app.title) || (app && app.name) || "your dashboards";
+  const message = h("div", { class: "signin-message", attrs: { "aria-live": "polite" } });
+  const allow = h("button", { class: "btn-primary", type: "button", text: "Allow" });
+  const cancel = h("button", { class: "btn-secondary", type: "button", text: "Cancel" });
+  const actions = h("div", { class: "signin-actions" }, [allow, cancel]);
+  let busy = false;
+  let stopped = false;
+
+  function say(kind, text, hint, extra) {
+    fill(message,
+      text ? h("p", { class: `msg msg-${kind}`, text }) : null,
+      hint ? h("p", { class: "msg-hint", text: hint }) : null,
+      extra || null);
+  }
+
+  function setBusy(on) {
+    busy = on;
+    allow.disabled = on;
+    cancel.disabled = on;
+  }
+
+  function finished(heading, lead, extra) {
+    fill(box, h("h1", { class: "signin-title", text: heading }), h("p", { class: "signin-lead", text: lead }), extra || null);
+  }
+
+  allow.addEventListener("click", async () => {
+    if (busy || stopped) return;
+    setBusy(true);
+    say("info", "Letting the app in…");
+    let answer;
+    try {
+      answer = await api.appGrant(link.challenge, link.state, link.client);
+    } catch (err) {
+      if (stopped) return;
+      setBusy(false);
+      if (err && (err.status === 401 || err.code === "sign_in_again")) {
+        onSignInAgain("That sign-in is too old to let the app in. Sign in again, then tap Allow.");
+        return;
+      }
+      const info = describe(err);
+      say("error", info.message, info.hint);
+      return;
+    }
+    if (stopped) return;
+    const back = signedInAddress(answer);
+    if (!back) {
+      setBusy(false);
+      say("error", "The dashboard server sent an answer this page cannot read.", "Start again from the app.");
+      return;
+    }
+    const again = h("a", { class: "btn-primary signin-app-link" }, h("span", { text: "Back to the app" }));
+    again.href = back;
+    finished("Going back to the app…", "If the app does not open by itself, tap Back to the app.", h("div", { class: "signin-actions" }, again));
+    again.focus();
+    assign(back);
+  });
+
+  cancel.addEventListener("click", async () => {
+    if (busy || stopped) return;
+    setBusy(true);
+    try {
+      // The sign-in made in this window was only for the app: it ends here.
+      await api.logout();
+    } catch {
+      // Signed out on this page either way.
+    }
+    if (stopped) return;
+    finished("Nothing was shared", "The iPhone app was not let in. You can close this window.");
+  });
+
+  const box = h("div", { class: "signin-box" }, [
+    h("h1", { class: "signin-title", text: "Let the iPhone app in?" }),
+    h("p", { class: "signin-lead" }, [
+      "Let the iPhone app show ",
+      h("em", { class: "signin-app-name", text: title }),
+      " on this phone? It stays signed in for up to 30 days, and you can remove it any time under Sign-in.",
+    ]),
+    actions,
+    message,
+  ]);
+  fill(root, h("main", { class: "signin", id: "main" }, box));
+  document.title = `Let the iPhone app in – ${title}`;
+  allow.focus();
+  return () => {
+    stopped = true;
+  };
+}
+
+/** The page for an /app-sign-in link that cannot be used: plain words, and no sign-in. */
+export function renderBadAppLink(root, { preview = false } = {}) {
+  const [heading, lead] = preview
+    ? ["The app cannot sign in to a preview.", "Add the dashboards' https address to the app instead."]
+    : ["This link is not complete.", "Start again from the app."];
+  fill(root, h("main", { class: "signin", id: "main" }, h("div", { class: "signin-box" }, [
+    h("h1", { class: "signin-title", text: heading }),
+    h("p", { class: "signin-lead", text: lead }),
+  ])));
+  document.title = heading;
+  return () => {};
 }

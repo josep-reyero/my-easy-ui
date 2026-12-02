@@ -1,0 +1,14 @@
+// Settings shared by every build of the "Dashboards" app.
+//
+// The bundle id, the signing team and the version are not here: `easy-ui ios init` writes them into
+// Local.xcconfig next to this file, in the generated folder on the owner's Mac, never in a repository.
+
+IPHONEOS_DEPLOYMENT_TARGET = 17.0
+SWIFT_VERSION = 6.0
+CODE_SIGN_STYLE = Automatic
+TARGETED_DEVICE_FAMILY = 1
+INFOPLIST_KEY_CFBundleDisplayName = Dashboards
+MARKETING_VERSION = 0.1.0
+CURRENT_PROJECT_VERSION = 1
+
+#include? "Local.xcconfig"

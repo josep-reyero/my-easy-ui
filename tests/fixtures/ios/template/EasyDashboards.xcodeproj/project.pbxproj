@@ -1,0 +1,6 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	objectVersion = 77;
+	rootObject = 000000000000000000000001 /* stand-in for tests */;
+}

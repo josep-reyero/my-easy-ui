@@ -41,6 +41,11 @@ Public API
     ``too_large``;
     ``blobs()``, ``empty``.
 ``read_style_dir(ui_dir, *, label_prefix="ui/") -> StyleFiles``   hardened reading of a project's ui folder.
+``read_project_look(config, apps=None, *, layer_dir=None, label_prefix="ui/") -> StyleFiles``   the project's look
+    (its ``ui/`` folder or a live layer's folder) and every app's styles and assets.
+``look_tree(files, *, apps=True, project=True) -> {path: bytes}``   a look's files, for the live rules
+    (``easyui.layer.known_from``: the fonts and SVG pictures a release has, the hosts it links to).
+``font_and_svg_sha256(files) -> set[str]``   the hashes of a look's fonts and SVG pictures.
 ``asset_type(name, data) -> (content_type | None, problem | None)``   by suffix AND first bytes; SVG content checked.
 ``check(files) -> StyleCheck``  ``ok``, ``errors``, ``warnings``, ``styles`` (StyleSet | None), ``summary()``.
 ``StyleSet``: ``theme``, ``stylesheets``, ``assets`` (dict path -> Blob), ``theme_css`` (bytes), ``rev``,
@@ -365,12 +370,40 @@ def read_app_styles(app: Any, out: StyleFiles) -> None:
     out.too_large = out.too_large or sub.too_large
 
 
-def read_project_look(config: Any, apps: Any = None) -> StyleFiles:
-    """The project's look (``ui/``) and every app's styles and assets, in ``[project] apps`` order."""
-    out = read_style_dir(Path(config.app_dir) / "ui")
+def read_project_look(config: Any, apps: Any = None, *, layer_dir: str | Path | None = None,
+                      label_prefix: str = "ui/") -> StyleFiles:
+    """The project's look and every app's styles and assets, in ``[project] apps`` order.
+
+    The project's part comes from its ``ui/`` folder, or from ``layer_dir`` (a live layer's files: ``theme.yaml``,
+    ``styles/``, ``assets/``), named with ``label_prefix`` in problems.
+    """
+    out = read_style_dir(Path(config.app_dir) / "ui" if layer_dir is None else Path(layer_dir),
+                         label_prefix=label_prefix)
     for app in (config.apps if apps is None else apps):
         read_app_styles(app, out)
     return out
+
+
+def look_tree(files: StyleFiles, *, apps: bool = True, project: bool = True) -> dict[str, bytes]:
+    """The files of a look as ``{path: bytes}`` (``theme.yaml``, ``styles/..``, ``assets/..``, ``apps/<app>/..``).
+
+    This is what the live rules compare a live layer with (``easyui.layer.known_from``): the fonts and SVG pictures a
+    release already has, by their SHA-256, and the hosts its theme links to. ``apps=False`` leaves the apps' files
+    out, ``project=False`` the project's own.
+    """
+    out: dict[str, bytes] = {}
+    for b in files.blobs():
+        if b.path.startswith("apps/"):
+            if apps:
+                out[b.path] = b.data
+        elif project:
+            out[b.path] = b.data
+    return out
+
+
+def font_and_svg_sha256(files: StyleFiles) -> set[str]:
+    """The SHA-256 of every font (``.woff2``) and SVG picture of a look, the project's and the apps'."""
+    return {b.sha256 for b in files.blobs() if b.path.lower().endswith((".woff2", ".svg"))}
 
 
 def _read_theme(ui: int, out: StyleFiles, prefix: str) -> None:

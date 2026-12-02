@@ -208,8 +208,11 @@ def test_links_only_https():
         for line in path.read_text(encoding="utf-8").splitlines():
             if re.search(r"\.href\s*=", line):
                 # sheet.href: the project's stylesheets, same-origin addresses built by look.js (ui/...).
+                # link.href = SHELL_SIGN_IN and again.href = back: the iPhone app's two fixed addresses (signin.js,
+                # test_app_links_are_fixed_and_checked).
                 assert any(ok in line for ok in ("a.href = url", "a.href = hash", 'skip.href = "#main"',
-                                                 "sheet.href = url", "sheet.href = want")), f"{path.name}: {line.strip()}"
+                                                 "sheet.href = url", "sheet.href = want", "link.href = SHELL_SIGN_IN;",
+                                                 "again.href = back;")), f"{path.name}: {line.strip()}"
 
 
 # ---- references -----------------------------------------------------------------
@@ -941,3 +944,356 @@ def test_signed_in_on_lists_and_removes_sessions(tmp_path):
     ]
     assert out["after"] == []
     assert out["flash"].startswith("Removed “Browser”.")
+
+
+# ---- live edits: the marker in the top bar, and redrawing on a new version (live-ui 8) ---------------------------
+
+
+def _rule(css: str, selector: str) -> str:
+    m = re.search(r"(?:^|\n)" + re.escape(selector) + r" \{(.*?)\n\}", css, re.S)
+    assert m, f"no rule {selector}"
+    return m.group(1)
+
+
+def test_live_marker_has_fixed_colours_and_font():
+    """No custom property, so neither the theme nor a live edit can restyle it; only fonts no project may take."""
+    from easyui import css as csscheck
+
+    css = (ASSETS / "style.css").read_text(encoding="utf-8")
+    rule = _rule(css, ".live-marker")
+    assert "var(" not in rule
+    for prop in ("color", "background", "border"):
+        assert re.search(rf"\n  {prop}: [^;]*#[0-9a-f]{{6}};", rule), prop
+    for prop in ("opacity: 1;", "visibility: visible;", "white-space: nowrap;"):
+        assert prop in rule
+    family = re.search(r"\n  font-family: ([^;]+);", rule).group(1)
+    names = [n.strip().strip('"').lower() for n in family.split(",")]
+    assert names and all(n in csscheck.RESERVED_FONT_NAMES for n in names), names
+    dark = re.search(r"@media \(prefers-color-scheme: dark\) \{\s*\.live-marker \{(.*?)\}", css, re.S).group(1)
+    assert "var(" not in dark and dark.count("#") == 3
+    assert re.search(r"\.live-marker\[hidden\] \{\s*display: none;\s*\}", css)
+    # The dashboards' frame keeps whatever a stylesheet draws inside its own box, never over the top bar.
+    assert "contain: paint;" in _rule(css, ".eui-frame")
+
+
+def test_live_marker_is_in_the_top_bar_and_follows_every_answer():
+    app = (ASSETS / "app.js").read_text(encoding="utf-8")
+    shell = re.search(r"function buildShell\(\) \{(.*?)\n\}", app, re.S).group(1)
+    assert 'const marker = h("span", { class: "live-marker", hidden: true });' in shell
+    assert re.search(r"nav,\s*marker,\s*end,\s*\]\)\);", shell)  # in the header, beside the preview badge's place
+    assert "state.shell = { nav, main, marker };" in shell
+    marker = re.search(r"function renderMarker\(\) \{(.*?)\n\}", app, re.S).group(1)
+    assert 'parseHash().name === "settings"' in marker  # the sign-in settings show nothing of it
+    assert "state.exported || state.preview ? null : markerText(state.live)" in marker
+    assert "marker.textContent = text;" in marker  # text only, never markup
+    start = re.search(r"async function startApp\(\) \{(.*?)\n\}", app, re.S).group(1)
+    assert "version: versionOf(rev)," in start and "onAnswer: showLayer," in start and "onChange: onRevChange," in start
+    assert "state.live = liveLayer(rev);" in start
+    # The marker is never put inside a dashboard's tree.
+    for name in ("dashboard.js", "components.js", "charts.js"):
+        assert "live-marker" not in (ASSETS / name).read_text(encoding="utf-8")
+
+
+REFRESH_RUNNER = FAKE_BROWSER + r"""
+import { pathToFileURL } from "node:url";
+const answers = [
+  { rev: "a", version: 1, layer: { kind: "repo", by: "easy-ui publish", published_at: "2026-12-01T08:00:00Z" } },
+  { rev: "a", version: 1, layer: { kind: "repo", by: "easy-ui publish", published_at: "2026-12-01T08:00:00Z" } },
+  { rev: "a", version: 2, layer: { kind: "live", by: "coach-laptop", published_at: "2026-12-01T09:14:03Z" } },
+  { rev: "b", version: 2, layer: { kind: "live", by: "coach-laptop", published_at: "2026-12-01T09:14:03Z" } },
+];
+let asked = 0;
+globalThis.fetch = async (url) => {
+  const body = answers[Math.min(asked, answers.length - 1)];
+  asked += 1;
+  return { ok: true, status: 200, headers: { get: () => null }, json: async () => body };
+};
+const r = await import(pathToFileURL(process.argv[2]).href);
+const out = {};
+const now = new Date(2026, 11, 2, 12, 0);
+const local = (y, m, d, hh, mm) => new Date(y, m, d, hh, mm).toISOString();
+out.version = [r.versionOf({ version: 3 }), r.versionOf({ version: "3" }), r.versionOf({ version: -1 }), r.versionOf(null), r.versionOf({})];
+const live = (layer) => r.liveLayer({ rev: "x", version: 1, layer });
+out.layers = [
+  live({ kind: "repo", by: "easy-ui publish", published_at: local(2026, 11, 1, 9, 14) }),
+  live(null),
+  r.liveLayer(null),
+  r.liveLayer({ rev: "x" }),
+  live({ kind: "LIVE", by: "x" }),
+];
+out.texts = [
+  r.markerText(live({ kind: "live", by: "coach-laptop", published_at: local(2026, 11, 1, 9, 14) }), now),
+  r.markerText(live({ kind: "live", by: "deploy of release 12", published_at: local(2025, 0, 5, 18, 3) }), now),
+  r.markerText(live({ kind: "live", by: null, published_at: "yesterday" }), now),
+  r.markerText(live({ kind: "live", by: "  two\n lines  ", published_at: "2026-12-01T09:14:03+25:00" }), now),
+  r.markerText(live({ kind: "live", by: "k".repeat(200), published_at: 1764580443 }), now),
+  r.markerText(live({ kind: "live", by: 7 }), now),
+  r.markerText(null, now),
+];
+// The poll: a new version alone redraws, as does a new revision; every answer reaches onAnswer.
+const changes = [];
+const seen = [];
+let stop;
+await new Promise((resolve) => {
+  stop = r.startRefresh({
+    rev: "a", version: 1, interval: 5, idle: 60_000,
+    onState: () => {},
+    onAnswer: (a) => { seen.push(a.version); if (seen.length >= 6) resolve(); },
+    onChange: async (rev, a) => { changes.push([rev, a.version, a.layer.kind]); },
+  });
+});
+stop();
+out.changes = changes;
+out.seen = seen.slice(0, 5);
+// Without onAnswer (older callers) it still works.
+asked = 2;
+const old = [];
+await new Promise((resolve) => {
+  const s = r.startRefresh({ rev: "a", interval: 5, onState: () => {}, onChange: async (rev) => { old.push(rev); s(); resolve(); } });
+});
+out.old = old;
+console.log(JSON.stringify(out));
+"""
+
+
+@pytest.mark.skipif(NODE is None, reason="Node.js is not installed")
+def test_marker_words_and_redraw_on_a_new_version(tmp_path):
+    out = _node(tmp_path, "refresh.mjs", REFRESH_RUNNER, str(ASSETS / "refresh.js"))
+    assert out["version"] == [3, None, None, None, None]
+    assert out["layers"] == [None, None, None, None, None]  # only kind "live" is a live edit
+    assert out["texts"] == [
+        "Live edit · coach-laptop · 1 Dec 09:14",
+        "Live edit · deploy of release 12 · 5 Jan 2025 18:03",
+        "Live edit",
+        "Live edit · two lines",  # a time the server cannot have written is left out
+        "Live edit · " + "k" * 59 + "…",
+        "Live edit",
+        None,
+    ]
+    assert out["changes"] == [["a", 2, "live"], ["b", 2, "live"]]
+    assert out["seen"] == [1, 1, 2, 2, 2]
+    assert out["old"] == ["a"]  # version 2 differs from the unknown one: the page redraws once
+
+
+# ---- the iPhone app: the page inside the app, and /app-sign-in (phones 5.2 step 2, 6.5) -------------------------
+
+
+def test_app_links_are_fixed_and_checked():
+    signin = (ASSETS / "signin.js").read_text(encoding="utf-8")
+    assert 'export const SHELL_SIGN_IN = "easyui-shell://sign-in";' in signin
+    assert "link.href = SHELL_SIGN_IN;" in signin
+    grant = re.search(r"export function renderAppGrant\(.*?\n\}", signin, re.S).group(0)
+    assert grant.index("const back = signedInAddress(answer);") < grant.index("again.href = back;")
+    assert grant.index("if (!back) {") < grant.index("assign(back);")
+    # Links to the same page in Safari are https addresses checked by dom.checkedHttps.
+    for name in ("app.js", "settings.js"):
+        text = (ASSETS / name).read_text(encoding="utf-8")
+        assert 'checkedHttps(new URL("#/sign-in", document.baseURI).href)' in text, name
+    app = (ASSETS / "app.js").read_text(encoding="utf-8")
+    boot = re.search(r"async function boot\(\) \{(.*?)\n\}", app, re.S).group(1)
+    assert "if (APP_SIGN_IN.test(window.location.pathname)) appSignIn();" in boot
+    assert "const APP_SIGN_IN = /\\/app-sign-in\\/?$/;" in app
+    flow = re.search(r"function appSignIn\(notice\) \{(.*?)\n\}", app, re.S).group(1)
+    # Always the sign-in screen first (whatever session this browser has), never the app's one-button screen.
+    assert "shell: false," in flow and "signed_in" not in flow
+    api = (ASSETS / "api.js").read_text(encoding="utf-8")
+    assert 'appGrant: (challenge, state, client) => call("POST", "app/grant", { challenge, state, client }),' in api
+
+
+SIGNIN_RUNNER = FAKE_BROWSER + r"""
+import { pathToFileURL } from "node:url";
+Object.getPrototypeOf(document.createElement("x")).focus = function () { __fake.focused = this; };
+const calls = [];
+let grantAnswer = null;
+globalThis.fetch = async (url, init) => {
+  const path = new URL(url).pathname;
+  calls.push([init.method, path, init.body ? JSON.parse(init.body) : null]);
+  if (path === "/api/app/grant") {
+    const g = grantAnswer;
+    if (g.status !== 200) return { ok: false, status: g.status, headers: { get: () => null }, json: async () => ({ error: g.error }) };
+    return { ok: true, status: 200, headers: { get: () => null }, json: async () => g.body };
+  }
+  return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ signed_in: false }) };
+};
+const s = await import(pathToFileURL(process.argv[2]).href);
+const out = {};
+const C = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+const S = "af0ifjsldkj-AbCdEf_12";
+out.links = [
+  `?challenge=${C}&state=${S}&client=ios`,
+  `?challenge=${C}&state=${S}`,
+  `?challenge=${C}&state=${S}&client=android`,
+  `?challenge=${C.slice(1)}&state=${S}&client=ios`,
+  `?challenge=${C}=&state=${S}&client=ios`,
+  `?challenge=${C}&state=short&client=ios`,
+  `?challenge=${C}&state=${"s".repeat(65)}&client=ios`,
+  `?challenge=${C}&state=${S}%3Cb%3E&client=ios`,
+  "",
+  null,
+].map((q) => s.appLink(q));
+const CODE = "x".repeat(43);
+out.redirects = [
+  { redirect: `easyui-shell://signed-in?code=${CODE}&state=${S}` },
+  { redirect: `https://dash.example.test/?code=${CODE}&state=${S}` },
+  { redirect: `easyui-shell://signed-in?code=${CODE}&state=${S}&next=https://elsewhere.test/` },
+  { redirect: `easyui-shell://sign-in` },
+  { redirect: 5 },
+  null,
+].map((a) => s.signedInAddress(a));
+
+const walk = (el, acc = []) => { acc.push(el); for (const c of el.children || []) walk(c, acc); return acc; };
+const byTag = (root, tag) => walk(root).filter((e) => e.tag === tag);
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const ways = { password: true, password_set: true, passkeys: false, passkeys_here: true, recovery: true };
+
+// Inside the app: one link to the app's own sign-in window, nothing to type.
+document.documentElement.dataset.embed = "ios";
+out.inApp = s.inApp();
+let root = document.createElement("div");
+s.renderSignIn(root, { app: { title: "My fitness" }, ways, onSignedIn() {} });
+out.appScreen = { text: root.text(), links: byTag(root, "a").map((a) => [a.href, a.className, a.text()]),
+                  inputs: byTag(root, "input").length, buttons: byTag(root, "button").length };
+// The app's sign-in window (/app-sign-in) always gets the whole sign-in screen, embed or not.
+root = document.createElement("div");
+s.renderSignIn(root, { app: { title: "My fitness" }, ways, shell: false, onSignedIn() {} });
+out.fullScreen = { inputs: byTag(root, "input").map((i) => i.type), links: byTag(root, "a").length };
+delete document.documentElement.dataset.embed;
+out.notInApp = s.inApp();
+
+// Allow: asks the server, then goes back to the app (and offers the link).
+const link = s.appLink(`?challenge=${C}&state=${S}&client=ios`);
+const assigned = [];
+const again = [];
+const grantPage = () => {
+  const r = document.createElement("div");
+  s.renderAppGrant(r, { app: { name: "fitness", title: "My fitness" }, link, onSignInAgain: (n) => again.push(n), assign: (u) => assigned.push(u) });
+  return r;
+};
+const press = async (root, text) => { byTag(root, "button").find((b) => b.textContent === text).click(); for (let i = 0; i < 4; i++) await tick(); };
+root = grantPage();
+out.ask = root.text();
+out.title = document.title;
+out.focused = __fake.focused && __fake.focused.textContent;
+grantAnswer = { status: 200, body: { redirect: `easyui-shell://signed-in?code=${CODE}&state=${S}` } };
+await press(root, "Allow");
+out.allowed = { assigned: [...assigned], text: root.text(), back: byTag(root, "a").map((a) => a.href), buttons: byTag(root, "button").length };
+// A sign-in that is too old: sign in again (the page shows the sign-in screen with that notice).
+root = grantPage();
+grantAnswer = { status: 403, error: { code: "sign_in_again", message: "Letting the app in needs a sign-in made just now in this window, and this one is not.", hint: "Sign in again from the app." } };
+await press(root, "Allow");
+out.tooOld = [...again];
+// An answer that is not the app's address: nothing is opened.
+root = grantPage();
+assigned.length = 0;
+grantAnswer = { status: 200, body: { redirect: "https://elsewhere.test/" } };
+await press(root, "Allow");
+out.strange = { assigned: [...assigned], text: root.text(), disabled: byTag(root, "button").map((b) => Boolean(b.disabled)) };
+// Another error: said in plain words, and Allow can be tried again.
+root = grantPage();
+grantAnswer = { status: 400, error: { code: "bad_link", message: "This link is not complete.", hint: "Start again from the app." } };
+await press(root, "Allow");
+out.badLink = { text: root.text(), disabled: byTag(root, "button").map((b) => Boolean(b.disabled)) };
+// Cancel: the sign-in made for the app ends, nothing is shared.
+root = grantPage();
+calls.length = 0;
+await press(root, "Cancel");
+out.cancel = { calls: [...calls], text: root.text(), buttons: byTag(root, "button").length };
+// A link that cannot be used.
+root = document.createElement("div");
+s.renderBadAppLink(root);
+out.bad = [root.text(), byTag(root, "input").length];
+root = document.createElement("div");
+s.renderBadAppLink(root, { preview: true });
+out.badPreview = root.text();
+out.grantCalls = calls;
+console.log(JSON.stringify(out));
+"""
+
+
+@pytest.mark.skipif(NODE is None, reason="Node.js is not installed")
+def test_app_sign_in_screens(tmp_path):
+    out = _node(tmp_path, "signin.mjs", SIGNIN_RUNNER, str(ASSETS / "signin.js"))
+    C, S = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", "af0ifjsldkj-AbCdEf_12"
+    good = {"challenge": C, "state": S, "client": "ios"}
+    assert out["links"] == [good, None, None, None, None, None, None, None, None, None]
+    code = "x" * 43
+    assert out["redirects"] == [f"easyui-shell://signed-in?code={code}&state={S}", None, None, None, None, None]
+
+    assert out["inApp"] is True and out["notInApp"] is False
+    assert out["appScreen"]["links"] == [["easyui-shell://sign-in", "btn-primary signin-app-link", "Sign in"]]
+    assert out["appScreen"]["inputs"] == 0 and out["appScreen"]["buttons"] == 0
+    assert out["appScreen"]["text"].startswith("My fitnessSign in to see your dashboards.")
+    assert "password" in out["fullScreen"]["inputs"] and out["fullScreen"]["links"] == 0
+
+    assert out["ask"].startswith("Let the iPhone app in?Let the iPhone app show My fitness on this phone? It stays signed in "
+                                 "for up to 30 days, and you can remove it any time under Sign-in.AllowCancel")
+    assert out["title"] == "Let the iPhone app in – My fitness"
+    assert out["focused"] == "Allow"
+    redirect = f"easyui-shell://signed-in?code={code}&state={S}"
+    assert out["allowed"]["assigned"] == [redirect]
+    assert out["allowed"]["back"] == [redirect]
+    assert out["allowed"]["text"] == "Going back to the app…If the app does not open by itself, tap Back to the app.Back to the app"
+    assert out["allowed"]["buttons"] == 0
+    assert out["tooOld"] == ["That sign-in is too old to let the app in. Sign in again, then tap Allow."]
+    assert out["strange"]["assigned"] == []
+    assert "The dashboard server sent an answer this page cannot read." in out["strange"]["text"]
+    assert out["strange"]["disabled"] == [False, False]
+    assert "This link is not complete.Start again from the app." in out["badLink"]["text"]
+    assert out["badLink"]["disabled"] == [False, False]
+    assert out["cancel"]["calls"] == [["POST", "/api/logout", {}]]
+    assert out["cancel"]["text"] == "Nothing was sharedThe iPhone app was not let in. You can close this window."
+    assert out["cancel"]["buttons"] == 0
+    assert out["bad"] == ["This link is not complete.Start again from the app.", 0]
+    assert out["badPreview"].startswith("The app cannot sign in to a preview.")
+
+
+SETTINGS_APP_RUNNER = FAKE_BROWSER + r"""
+import { pathToFileURL } from "node:url";
+let how = "app";
+globalThis.fetch = async (url) => {
+  const body = { passkeys: [{ id: "p1", name: "Phone", created: 0, last_used: null, synced: true, here: true }],
+                 max_passkeys: 10, passkeys_here: true, password_set: true, password_sign_in: true,
+                 recovery: { total: 0, left: 0 }, can_change_for: 300, confirm_needed: false,
+                 sessions: [{ id: "a".repeat(16), how, device: "iPhone app", created: 0, seen: 0, current: true },
+                            { id: "b".repeat(16), how: "passkey", device: "Browser", created: 0, seen: 0, current: false }] };
+  return { ok: true, status: 200, headers: { get: () => null }, json: async () => body };
+};
+const mod = await import(pathToFileURL(process.argv[2]).href);
+const walk = (el, acc = []) => { acc.push(el); for (const c of el.children || []) walk(c, acc); return acc; };
+const tick = () => new Promise((r) => setTimeout(r, 0));
+async function look() {
+  const page = new mod.SignInSettings({ app: { name: "demo" }, onSignInAgain() {} });
+  await tick(); await tick();
+  const all = walk(page.el);
+  return {
+    first: page.el.children[0].children[1].text(),
+    buttons: all.filter((e) => e.tag === "button").map((b) => [b.textContent || b.text(), Boolean(b.disabled)]),
+    links: all.filter((e) => e.tag === "a").map((a) => [a.text(), a.href, a.target, a.rel]),
+  };
+}
+const out = {};
+out.appSession = await look();
+how = "passkey";
+out.browser = await look();
+document.documentElement.dataset.embed = "ios";
+out.embedded = await look();
+out.viewOnly = [mod.viewOnly(null), mod.viewOnly({ sessions: [] })];
+console.log(JSON.stringify(out));
+"""
+
+
+@pytest.mark.skipif(NODE is None, reason="Node.js is not installed")
+def test_sign_in_settings_are_view_only_in_the_app(tmp_path):
+    out = _node(tmp_path, "settings-app.mjs", SETTINGS_APP_RUNNER, str(ASSETS / "settings.js"))
+    safari = [["Open in Safari", "https://dash.example.test/#/sign-in", "_blank", "noopener noreferrer"]]
+    for case in ("appSession", "embedded"):
+        got = out[case]
+        assert got["first"].startswith("The iPhone app shows your dashboards, but cannot change how you sign in."), case
+        assert got["links"] == safari, case
+        assert got["buttons"] and all(disabled for _, disabled in got["buttons"]), case
+        assert "Sign in again" not in [t for t, _ in got["buttons"]], case  # it would sign the app out
+    # In a browser, the same page changes things as before.
+    assert out["browser"]["links"] == []
+    assert any(not disabled for _, disabled in out["browser"]["buttons"])
+    assert not out["browser"]["first"].startswith("The iPhone app")
+    assert out["viewOnly"] == [True, True]  # the embed flag is still set here

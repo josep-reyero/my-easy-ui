@@ -1,0 +1,234 @@
+{
+  "spec": "easy-ui/layer-archives-v1",
+  "project": "demo",
+  "archives": [
+    {
+      "file": "good.tar.gz",
+      "expect": "ok",
+      "tree_sha256": "a3a63cf69b389f02ab9600f73d3c82f63cef31393bb5d617d4d4ef5c39c959c5",
+      "files": [
+        "assets/pictures/logo.png",
+        "dashboards/overview.yaml",
+        "styles/10-title.css",
+        "theme.yaml"
+      ],
+      "why": "a layer with a dashboard, a theme, a stylesheet and a picture"
+    },
+    {
+      "file": "symlink.tar.gz",
+      "expect": "refused",
+      "exit": 5,
+      "code": "layer_not_a_file",
+      "path": "dashboards/passwd.yaml",
+      "why": "a link to a file outside the layer"
+    },
+    {
+      "file": "hardlink.tar.gz",
+      "expect": "refused",
+      "exit": 5,
+      "code": "layer_not_a_file",
+      "path": "dashboards/copy.yaml",
+      "why": "a hard link"
+    },
+    {
+      "file": "device.tar.gz",
+      "expect": "refused",
+      "exit": 5,
+      "code": "layer_not_a_file",
+      "path": "assets/dev.png",
+      "why": "a character device"
+    },
+    {
+      "file": "fifo.tar.gz",
+      "expect": "refused",
+      "exit": 5,
+      "code": "layer_not_a_file",
+      "path": "assets/pipe.png",
+      "why": "a named pipe"
+    },
+    {
+      "file": "folder-entry.tar.gz",
+      "expect": "refused",
+      "exit": 5,
+      "code": "layer_not_a_file",
+      "path": "assets/pictures",
+      "why": "a folder entry (a layer holds plain files only)"
+    },
+    {
+      "file": "dotdot.tar.gz",
+      "expect": "refused",
+      "exit": 5,
+      "code": "layer_path_refused",
+      "path": "dashboards/../../outside.yaml",
+      "why": "a path climbing out with .."
+    },
+    {
+      "file": "absolute.tar.gz",
+      "expect": "refused",
+      "exit": 5,
+      "code": "layer_path_refused",
+      "path": "/tmp/outside.yaml",
+      "why": "an absolute path"
+    },
+    {
+      "file": "dot-slash.tar.gz",
+      "expect": "refused",
+      "exit": 5,
+      "code": "layer_path_refused",
+      "path": "./theme.yaml",
+      "why": "a path that is not written plainly"
+    },
+    {
+      "file": "backslash.tar.gz",
+      "expect": "refused",
+      "exit": 5,
+      "code": "layer_path_refused",
+      "path": "dashboards\\..\\outside.yaml",
+      "why": "a path with backslashes"
+    },
+    {
+      "file": "duplicate.tar.gz",
+      "expect": "refused",
+      "exit": 5,
+      "code": "layer_duplicate",
+      "path": "dashboards/overview.yaml",
+      "why": "the same file twice"
+    },
+    {
+      "file": "duplicate-case.tar.gz",
+      "expect": "refused",
+      "exit": 5,
+      "code": "layer_duplicate",
+      "path": "assets/logo.png",
+      "why": "two files whose names differ only in case"
+    },
+    {
+      "file": "file-and-folder.tar.gz",
+      "expect": "refused",
+      "exit": 5,
+      "code": "layer_duplicate",
+      "path": "assets/a.png/b.png",
+      "why": "a file and a folder with the same name"
+    },
+    {
+      "file": "oversize-header.tar.gz",
+      "expect": "refused",
+      "exit": 5,
+      "code": "layer_file_too_large",
+      "path": "styles/big.css",
+      "why": "a file larger than its limit, refused from its header before it is read"
+    },
+    {
+      "file": "too-many-files.tar.gz",
+      "expect": "refused",
+      "exit": 5,
+      "code": "layer_too_many",
+      "path": "assets/p60.png",
+      "why": "61 pictures, more than the 60 a layer holds"
+    },
+    {
+      "file": "gzip-bomb.tar.gz",
+      "expect": "refused",
+      "exit": 5,
+      "code": "layer_too_large",
+      "path": null,
+      "why": "files that unpack to more than 32 MiB together"
+    },
+    {
+      "file": "pax-bomb.tar.gz",
+      "expect": "refused",
+      "exit": 5,
+      "code": "layer_too_large",
+      "path": null,
+      "why": "a tar header that unpacks to more than 32 MiB"
+    },
+    {
+      "file": "fixtures.tar.gz",
+      "expect": "refused",
+      "exit": 5,
+      "code": "layer_path_refused",
+      "path": "fixtures/sleep.json",
+      "why": "test fixtures"
+    },
+    {
+      "file": "readme.tar.gz",
+      "expect": "refused",
+      "exit": 5,
+      "code": "layer_path_refused",
+      "path": "README.md",
+      "why": "a file that is not part of a layer"
+    },
+    {
+      "file": "sqlite.tar.gz",
+      "expect": "refused",
+      "exit": 5,
+      "code": "layer_path_refused",
+      "path": "data/bundle.sqlite",
+      "why": "a database"
+    },
+    {
+      "file": "settings.tar.gz",
+      "expect": "refused",
+      "exit": 5,
+      "code": "layer_path_refused",
+      "path": "settings.yaml",
+      "why": "a settings file"
+    },
+    {
+      "file": "hidden.tar.gz",
+      "expect": "refused",
+      "exit": 5,
+      "code": "layer_path_refused",
+      "path": "dashboards/.overview.yaml",
+      "why": "a hidden file"
+    },
+    {
+      "file": "asset-type.tar.gz",
+      "expect": "refused",
+      "exit": 5,
+      "code": "layer_path_refused",
+      "path": "assets/anim.gif",
+      "why": "a kind of picture easy-ui does not serve"
+    },
+    {
+      "file": "asset-depth.tar.gz",
+      "expect": "refused",
+      "exit": 5,
+      "code": "layer_path_refused",
+      "path": "assets/a/b/c/x.png",
+      "why": "a picture nested too deep"
+    },
+    {
+      "file": "no-meta.tar.gz",
+      "expect": "refused",
+      "exit": 5,
+      "code": "layer_meta_invalid",
+      "path": "layer.json",
+      "why": "no layer.json"
+    },
+    {
+      "file": "bad-meta.tar.gz",
+      "expect": "refused",
+      "exit": 5,
+      "code": "layer_meta_invalid",
+      "path": "layer.json",
+      "why": "layer.json of another kind"
+    },
+    {
+      "file": "tree-mismatch.tar.gz",
+      "expect": "refused",
+      "exit": 5,
+      "code": "layer_tree_mismatch",
+      "path": "layer.json",
+      "why": "files that do not match the tree_sha256 claimed"
+    },
+    {
+      "file": "not-gzip.tar.gz",
+      "expect": "refused",
+      "exit": 5,
+      "code": "layer_not_archive",
+      "path": null,
+      "why": "a tar that is not gzip compressed"
+    }
+  ]
+}

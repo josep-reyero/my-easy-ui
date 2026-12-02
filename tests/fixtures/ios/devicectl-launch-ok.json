@@ -1,0 +1,4 @@
+{
+  "info" : {"commandType" : "devicectl.device.process.launch", "jsonVersion" : 2, "outcome" : "success"},
+  "result" : {"process" : {"processIdentifier" : 4321}}
+}

@@ -1,0 +1,12 @@
+{
+  "error" : {
+    "code" : 1,
+    "domain" : "com.apple.dt.CoreDeviceError",
+    "userInfo" : {
+      "NSLocalizedDescription" : {"string" : "The device was not, or could not be, unlocked."},
+      "NSUnderlyingError" : {"error" : {"code" : -402653158, "domain" : "com.apple.dt.MobileDeviceErrorDomain",
+        "userInfo" : {"NSLocalizedDescription" : {"string" : "kAMDMobileImageMounterDeviceLocked: The device is locked."}}}}
+    }
+  },
+  "info" : {"commandType" : "devicectl.device.install.app", "jsonVersion" : 2, "outcome" : "failed"}
+}

@@ -23,6 +23,12 @@ sections 1 and 6.5). It reads ``[project]`` (``name``, ``title``, ``version``,
     dashboards = ["overview", "walks"]       # optional: menu order; the first is the landing page
     tables = ["activities", "weekly"]        # optional: narrows what dashboards may read
     refresh_after = ["fitlab-rides.rebuild"] # optional, read by mes: job ids
+    live = "immediate"                       # optional: "off" (the default) or "immediate"
+
+``[ui] live`` says whether dashboards may be changed on the server, without a deploy, by a
+dashboards (``ui``) key (``easy-ui live``): ``"off"`` (the default) refuses such changes and
+publishes only the project's own files; ``"immediate"`` publishes a live change at once. Any other
+value is a mistake (``"approve"`` is kept for later and refused until then).
 
 Unknown keys are errors (with the closest correct name, and for settings that
 belong elsewhere, such as ``[jobs]`` or ``[ui] data``, where they go). The data
@@ -40,6 +46,7 @@ when there is no ``project.toml`` to read.
 Public API
 ----------
 ``TOP_KEYS``, ``PROJECT_KEYS``, ``UI_KEYS``  the keys allowed at the top, in ``[project]`` and in ``[ui]``.
+``LIVE_MODES`` (``("off", "immediate")``)  the values of ``[ui] live``; ``LIVE_DEFAULT`` (``"off"``).
 ``SHARED_NAME_RE``, ``PACKAGE_RE``, ``JOB_ID_RE``  name patterns (contract section 0).
 ``AppConfig`` (frozen dataclass; ``ProjectConfig`` is the same class)
     ``name``, ``title``, ``app_dir`` (Path: the project folder, or the ui folder when
@@ -48,8 +55,8 @@ Public API
     (the names of ``[tables]`` and ``[views]``, in file order), ``ui_tables`` (the ``[ui] tables``
     list, or None), ``accent`` (str | None), ``dashboards`` (tuple of slugs: the menu order; the
     first one is the landing page; the others follow in discovery order), ``version`` (str | None),
-    ``refresh_after`` (tuple of job ids, for mes), ``manifest_sha256`` (of project.toml's exact
-    bytes, for checking apps.lock.json), ``ui_dir`` (Path | None: a ui folder given with
+    ``refresh_after`` (tuple of job ids, for mes), ``live`` (``"off"`` | ``"immediate"``),
+    ``manifest_sha256`` (of project.toml's exact bytes, for checking apps.lock.json), ``ui_dir`` (Path | None: a ui folder given with
     ``--ui-dir``), ``from_ui_dir`` (bool), ``auth_dir`` (Path | None: a sign-in folder given with
     ``--auth-dir``). Properties: ``dashboards_dir`` (``<app_dir>/ui/dashboards``),
     ``sections_dir`` (``<app_dir>/ui/sections``), ``data_dir`` (the project's data folder),
@@ -59,7 +66,7 @@ Public API
     folder, see ``easyui.paths``). Methods: ``source_db()`` (Path of ``<project>.sqlite``),
     ``require_tables()`` (raises ``ConfigError`` when the allowlist is empty), ``to_dict()``,
     ``public()`` (``{name, title, accent}`` for the browser), ``snapshot()`` (what
-    ``project.json`` holds).
+    ``project.json`` holds; ``live`` only when it is not ``"off"``).
 ``load(app_dir=None, *, ui_dir=None, auth_dir=None) -> AppConfig``
     ``app_dir`` is the project's folder or its ``project.toml``; ``None`` means the
     nearest folder at or above the current directory holding ``project.toml``, and
@@ -90,7 +97,9 @@ from easyui.errors import ConfigError, NotFound
 
 TOP_KEYS = ("project", "tables", "views", "settings", "ui", "storage", "backup")
 PROJECT_KEYS = ("name", "title", "version", "apps")
-UI_KEYS = ("accent", "dashboards", "tables", "refresh_after")
+UI_KEYS = ("accent", "dashboards", "tables", "refresh_after", "live")
+LIVE_MODES = ("off", "immediate")
+LIVE_DEFAULT = "off"
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}\Z")
 MAX_DASHBOARDS = 100
 TABLE_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,62}\Z")
@@ -123,6 +132,7 @@ class AppConfig:
     dashboards: tuple[str, ...] = field(default_factory=tuple)
     version: str | None = None
     refresh_after: tuple[str, ...] = field(default_factory=tuple)
+    live: str = LIVE_DEFAULT
     manifest_sha256: str | None = None
     ui_dir: Path | None = None
     from_ui_dir: bool = False
@@ -194,7 +204,7 @@ class AppConfig:
         return {"name": self.name, "title": self.title, "accent": self.accent}
 
     def snapshot(self) -> dict[str, Any]:
-        return {
+        snap: dict[str, Any] = {
             "v": 1,
             "name": self.name,
             "title": self.title,
@@ -202,6 +212,9 @@ class AppConfig:
             "dashboards": list(self.dashboards),
             "version": self.version,
         }
+        if self.live != LIVE_DEFAULT:  # absent means "off"
+            snap["live"] = self.live
+        return snap
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -216,6 +229,7 @@ class AppConfig:
             "dashboards": list(self.dashboards),
             "version": self.version,
             "refresh_after": list(self.refresh_after),
+            "live": self.live,
         }
 
 
@@ -282,6 +296,24 @@ def _names_of(data: dict[str, Any], table: str, what: str, example: str) -> tupl
                 "__ and not starting with sqlite_ or mes_.",
             )
     return tuple(raw)
+
+
+def _live_mode(raw: Any) -> str:
+    """The value of ``[ui] live``: "off" or "immediate"; anything else is a mistake, never a guess."""
+    if raw in LIVE_MODES:
+        return raw  # type: ignore[no-any-return]
+    if raw == "approve":
+        raise ConfigError(
+            '[ui] live = "approve" in project.toml is not available yet, so easy-ui does not guess what to do instead.',
+            hint='Use live = "immediate" (a change from a dashboards key shows at once) or live = "off".',
+            code="config_live_value",
+        )
+    raise ConfigError(
+        f"[ui] live in project.toml is {str(raw)[:40]!r}, which easy-ui does not know.",
+        hint='Use live = "off" (the default: dashboards change only with a deploy) or live = "immediate" (a dashboards '
+        "key may change them on the server at once).",
+        code="config_live_value",
+    )
 
 
 def parse(data: dict[str, Any], *, app_dir: Path, manifest: Path, sha256: str | None = None) -> AppConfig:
@@ -389,6 +421,7 @@ def parse(data: dict[str, Any], *, app_dir: Path, manifest: Path, sha256: str | 
     )
     refresh_after = _name_list(ui, "refresh_after", JOB_ID_RE, '["myproject-main.rebuild"]',
                                "job ids (<app>.<job>)", "job id (<app name>.<job name>)")
+    live = _live_mode(ui.get("live", LIVE_DEFAULT))
     return AppConfig(
         name=name,
         title=title.strip(),
@@ -402,6 +435,7 @@ def parse(data: dict[str, Any], *, app_dir: Path, manifest: Path, sha256: str | 
         dashboards=order,
         version=version,
         refresh_after=refresh_after,
+        live=live,
         manifest_sha256=sha256,
     )
 
@@ -455,8 +489,9 @@ def load_snapshot(ui_dir: str | Path) -> AppConfig:
         isinstance(x, str) and SLUG_RE.match(x) for x in order) and len(set(order)) == len(order) else ()
     version = data.get("version")
     version = version if isinstance(version, str) and VERSION_RE.match(version) else None
+    live = data.get("live") if data.get("live") in LIVE_MODES else LIVE_DEFAULT
     return AppConfig(name=data["name"], title=title, app_dir=root, manifest=f, accent=accent, dashboards=order,
-                     version=version, ui_dir=root, from_ui_dir=True)
+                     version=version, live=live, ui_dir=root, from_ui_dir=True)
 
 
 def write_snapshot(config: AppConfig) -> None:

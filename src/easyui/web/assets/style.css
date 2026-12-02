@@ -456,6 +456,51 @@ a {
   white-space: nowrap;
 }
 
+/* The live-edit marker ("Live edit · coach-laptop · 1 Dec 09:14"), shown while the published version is a live
+   edit. Its colours and font are written here as they are, not taken from any custom property, so nothing a
+   project or a live edit sets can restyle it; it is outside the dashboards' tree, so their stylesheets cannot
+   reach it, and .eui-frame keeps what they draw from covering it. */
+.live-marker {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  margin-left: auto;
+  padding: 4px 10px;
+  border: 1px solid #b86e0a;
+  border-radius: 999px;
+  background: #fff3df;
+  color: #6b3a00;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", "Liberation Sans", Arial, sans-serif;
+  font-size: 0.8125rem;
+  font-style: normal;
+  font-weight: 600;
+  line-height: 1.5;
+  letter-spacing: normal;
+  text-transform: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 1;
+  visibility: visible;
+}
+
+.live-marker[hidden] {
+  display: none;
+}
+
+.live-marker:not([hidden]) + .top-end,
+.live-marker:not([hidden]) + .preview-badge {
+  margin-left: 0;
+}
+
+@media (prefers-color-scheme: dark) {
+  .live-marker {
+    border-color: #c98a33;
+    background: #2b2115;
+    color: #f6c987;
+  }
+}
+
 .nav-all {
   color: var(--eui-muted);
 }
@@ -2090,6 +2135,35 @@ input[type="date"].input {
 .signin-passkey .btn-primary,
 .signin-form .btn-secondary {
   width: 100%;
+}
+
+/* Inside the iPhone app: the one Sign in button, and Back to the app after Allow (links that look like buttons). */
+.signin-app-link,
+.note a.btn-secondary {
+  text-decoration: none;
+}
+
+.signin-passkey .signin-app-link {
+  width: 100%;
+}
+
+/* /app-sign-in: Allow and Cancel. */
+.signin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 28px;
+}
+
+.signin-actions .btn-primary,
+.signin-actions .btn-secondary {
+  flex: 1 1 8rem;
+}
+
+.signin-app-name {
+  color: var(--eui-text);
+  font-style: normal;
+  font-weight: 600;
 }
 
 .signin-passkey + .signin-message {

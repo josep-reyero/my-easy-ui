@@ -33,7 +33,7 @@ Commands registered here (see ``easyui.cli`` for the contract):
   ``ok`` | ``fail`` | ``warn``; ``ok`` is false when any item fails (exit 1).
 
 HTTP API (JSON; every route except session, login, logout, recovery, passkeys/options with purpose
-"login" and passkeys/login needs a session)
+"login", passkeys/login and app/token needs a session)
 -----------------------------------------------------------------------------------------------------
 ``GET /api/session``          ``{signed_in, app: {name, title, accent}, sign_in: {password, password_set,
                               passkeys, passkeys_here, recovery}}`` (``sign_in`` is left out in a preview,
@@ -87,28 +87,48 @@ never taken from the request; each saved passkey keeps the RP ID it was made wit
                               query outlives its limit, so no query runs on past it. At most
                               ``query_slots`` (4) requests run queries at once; another one waits at most
                               ``slot_wait_s`` (4 s), then gets 503 ``busy`` ("try again in a few seconds").
-``GET /api/rev``              ``{rev}``; changes when the data, the published dashboards or their look change.
+``GET /api/rev``              ``{rev, version, layer: {kind, by, published_at}}``: ``rev`` changes when the data, the
+                              published dashboards or their look change; ``version`` is the published version shown
+                              and ``layer`` which project layer it shows (``kind`` ``repo`` or ``live``; ``by`` the
+                              key name of a live edit or the deploy's fixed text; see ``easyui.publish``). Both are
+                              null when nothing is published, in a preview, or (``layer``) when the version's
+                              description cannot be read. Signed in only; it does not count as use.
 ``GET /api/styles``           ``{rev, theme_css, stylesheets: [names], app_stylesheets: [paths], assets: n}``: the look the dashboards use
                               (``problem`` when the published look is damaged; the page then keeps easy-ui's own).
 ``GET /ui/theme.css``, ``/ui/styles/<name>.css``, ``/ui/assets/<path>``  the project's generated theme stylesheet,
                               its stylesheets and its fonts and pictures (signed in only; content type from the
                               file's checked type; SVG with a sandboxing Content-Security-Policy and as a download
                               when opened on its own).
+``POST /api/app/grant``      ``{challenge, state, client}`` -> ``{redirect}``: hands a fresh sign-in to the iPhone app
+                              (``easyui.applink``). Needs a session made at most 120 seconds ago by a passkey, the
+                              password or a recovery code (403 ``sign_in_again`` otherwise; 400 ``bad_link`` for a
+                              malformed link). The granting session ends and its cookie is cleared; the redirect's
+                              scheme and path are fixed in the server.
+``POST /api/app/token``       ``{code, verifier}`` (no session; the same-origin rule as every POST) -> ``{max_age, app:
+                              {name, title, accent}}`` and the same session cookie a browser sign-in gets, for a
+                              view-only session (``how = "app"``, device "iPhone app"). 400 ``bad_code`` (unknown,
+                              used or expired) or ``bad_verifier``; the code is burnt either way. Never throttled.
+An ``app`` session is view only: every change to how signing in works (the routes that need a recent sign-in) refuses
+it at any age with ``sign_in_again``. It reads dashboards and signs itself out.
 Errors are ``{"error": {"code", "message", "hint"}}`` with a fitting HTTP status (429 adds
 ``Retry-After``). Messages never contain stack traces or file paths.
 
 Home-screen web app (no sign-in; GET and HEAD; ``Cache-Control: no-cache`` with an ETag; see ``easyui.webapp``)
 --------------------------------------------------------------------------------------------------------------
 Phones fetch these without cookies. They hold only what ``/api/session`` already shows before sign-in (the
-project's title and colours) and easy-ui's own public page code, and pass the same host and origin checks as
-every other request. They come before the catch-all page route.
+project's name, title and ``[ui] accent``; never the published look) and easy-ui's own public page code, and
+pass the same host and origin checks as every other request. They come before the catch-all page route. Each
+answer is made once and kept (``PublicFiles``): a request reads no folder and no published file, the page
+folder of the worker is looked at again at most every ``WORKER_RECHECK_SECONDS``, and all of these routes
+together answer at most ``PUBLIC_BURST`` requests at once and ``PUBLIC_RATE`` a second after that (else 429
+with ``Retry-After: 1``).
 
-``GET /manifest.webmanifest``  the web app manifest (``application/manifest+json``): title, short name, colours,
-                              icons; never a dashboard name.
+``GET /manifest.webmanifest``  the web app manifest (``application/manifest+json``): title, short name, easy-ui's
+                              default background, icons; never a dashboard name.
 ``GET /app-icon-180.png``, ``/app-icon-192.png``, ``/app-icon-512.png``, ``/app-icon-maskable-512.png``
                               easy-ui's mark on the project's accent. Only these four exist (no size is read from
                               the address); the server keeps at most these four in memory and makes them again
-                              when the colours change.
+                              when the accent changes.
 ``GET /sw.js``                the offline shell: a service worker that keeps only easy-ui's own page code, so a
                               home-screen app opened while the private network is off says so. With
                               ``offline_shell`` off (``--no-offline-shell``) it is a worker that deletes its copies
@@ -151,13 +171,18 @@ Public API
     ``request_time_s``, ``offline_shell`` (``/sw.js`` is the offline shell; False: the worker that removes itself).
 ``create_app(config, settings=None, *, source=None, preview_token=None, on_preview_link_used=None, on_idle=None) -> ASGI app``
     The app has ``.easyui`` (the ``ServerState``: ``config``, ``sessions``, ``auth``, ``activity``,
-    ``source``) for tests and tools.
+    ``source``, ``app_codes``) for tests and tools.
+``shown_version(source) -> (version | None, layer | None)``  the published version a source shows and its layer
+    (``{kind, by, published_at}``), for ``GET /api/rev``.
+``REV_LAYER_KEYS``                        the fields of ``layer`` in ``GET /api/rev``.
 ``default_source(config)``                ``PublishedSource(config)``, or an empty source without
                                           ``easyui.publish``.
 ``cookie_names(app, https, preview=False) -> (session_cookie, device_cookie)``
 ``order_dashboards(items, order) -> list``  the ``[ui] dashboards`` order.
 ``web_app_routes() -> list[Route]``       the home-screen web app's public routes.
 ``IconCache``                             the at most four icons, per set of colours: ``get(path, colours, make)``.
+``PublicFiles``                           the public answers made once, and the bound on how often they are given.
+``PUBLIC_RATE``, ``PUBLIC_BURST``, ``WORKER_RECHECK_SECONDS``
 ``guarded_protocol()``, ``uvicorn_config(app, **overrides)``, ``stop_signals()``  shared with the preview.
 ``check_bind_address(host) -> str``       the loopback address to bind; raises ``Refused``.
 ``configured_origins(origins=(), hosts=(), env=None) -> tuple[str, ...]``  ``--origin``, ``--allow-host``,
@@ -198,6 +223,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from starlette.applications import Starlette
@@ -214,7 +240,7 @@ from starlette.responses import (
 from starlette.routing import Mount, Route
 
 from easyui import auth as authmod
-from easyui import bundle, passkeys, paths, sandbox, security, spec, webapp, webauthn, workers
+from easyui import applink, bundle, passkeys, paths, sandbox, security, spec, webapp, webauthn, workers
 from easyui.appconfig import AppConfig
 from easyui.errors import (
     EasyUIError,
@@ -336,6 +362,45 @@ class IconCache:
         return len(self._items)
 
 
+PUBLIC_RATE = 20.0             # public web-app answers a second, all visitors together, after the burst
+PUBLIC_BURST = 60
+WORKER_RECHECK_SECONDS = 10.0  # how often the page folder of the offline shell is looked at again
+
+
+class PublicFiles:
+    """The answers of the public home-screen routes, made once, and how often they are given.
+
+    The manifest is made from the project's public title, name and accent (``AppConfig.public()``, what
+    ``/api/session`` shows before sign-in) and kept until those change, so a request reads nothing from disk.
+    ``allow()`` is a token bucket shared by every public route: ``burst`` answers at once, then ``rate`` a
+    second."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic, *, rate: float = PUBLIC_RATE,
+                 burst: int = PUBLIC_BURST) -> None:
+        self._lock = threading.Lock()
+        self.clock, self.rate, self.burst = clock, float(rate), float(burst)
+        self._tokens, self._at = float(burst), clock()
+        self._manifest: tuple[Any, bytes, str] | None = None
+        self.worker_checked_at: float | None = None
+
+    def allow(self) -> bool:
+        with self._lock:
+            now = self.clock()
+            self._tokens = min(self.burst, self._tokens + max(0.0, now - self._at) * self.rate)
+            self._at = now
+            if self._tokens < 1:
+                return False
+            self._tokens -= 1
+            return True
+
+    def manifest(self, key: Any, make: Callable[[], bytes]) -> tuple[bytes, str]:
+        with self._lock:
+            if self._manifest is None or self._manifest[0] != key:
+                data = make()
+                self._manifest = (key, data, _etag_of(data))
+            return self._manifest[1], self._manifest[2]
+
+
 class NothingPublished:
     """The source used when the publish part of easy-ui is not installed: no dashboards."""
 
@@ -391,6 +456,8 @@ class ServerState:
     origins: security.Origins = field(default_factory=security.Origins)
     _etags: dict[tuple[str, int, int], str] = field(default_factory=dict)
     icons: IconCache = field(default_factory=lambda: IconCache())
+    public: PublicFiles = field(default_factory=lambda: PublicFiles())
+    app_codes: applink.PendingCodes = field(default_factory=lambda: applink.PendingCodes())  # iPhone app sign-ins
     _worker: tuple[Any, bytes, str] | None = None  # (what it was made from, the worker, its ETag)
 
 
@@ -626,6 +693,8 @@ def _no_passkeys_in_preview(st: ServerState) -> None:
 
 
 def _require_recent(st: ServerState, session: Session) -> None:
+    """How signing in works changes only shortly after a sign-in, and never from the iPhone app (view only)."""
+    applink.refuse_app_session(session)
     if st.clock() - session.created > passkeys.RECENT_SIGN_IN:
         raise NotAllowed(
             "For your safety, how you sign in can only be changed shortly after signing in, and this page signed in "
@@ -997,6 +1066,36 @@ async def api_session_remove(request: Request) -> Response:
     return resp
 
 
+# ---------------------------------------------------------------- the iPhone app's sign-in (see easyui.applink)
+
+
+async def api_app_grant(request: Request) -> Response:
+    """``POST /api/app/grant``: a fresh browser sign-in lets the iPhone app in. The granting session ends (it
+    lived only in the app's throwaway sheet), so its cookie is cleared too."""
+    session = require_session(request)
+    st = _state(request)
+    body = await json_body(request, applink.GRANT_FIELDS)
+    got = await run_in_threadpool(applink.grant, st.app_codes, st.sessions, session, body.get("challenge"),
+                                  body.get("state"), body.get("client"))
+    resp = JSONResponse(got.answer())
+    info = security.request_info(request)
+    _clear_cookie(resp, cookie_names(st.config.name, info.https, st.preview)[0], info.https)
+    return resp
+
+
+async def api_app_token(request: Request) -> Response:
+    """``POST /api/app/token``: the app trades its one-time code and PKCE verifier for a view-only session, set
+    with exactly the cookie a browser sign-in gets (the secret is never in the body)."""
+    st = _state(request)
+    body = await json_body(request, applink.TOKEN_FIELDS)
+    got = await run_in_threadpool(applink.exchange, st.app_codes, st.sessions, body.get("code"), body.get("verifier"))
+    info = security.request_info(request)
+    st.activity.touch()
+    resp = JSONResponse(got.answer(st.config.public()))
+    _set_cookie(resp, cookie_names(st.config.name, info.https, st.preview)[0], got.secret, got.max_age, info.https)
+    return resp
+
+
 async def api_recovery_login(request: Request) -> Response:
     st = _state(request)
     _no_passkeys_in_preview(st)
@@ -1100,10 +1199,51 @@ async def api_query(request: Request) -> Response:
     return JSONResponse(_scrub_results(out))
 
 
+REV_LAYER_KEYS = ("kind", "by", "published_at")
+
+
+def shown_version(source: Any) -> tuple[int | None, dict[str, Any] | None]:
+    """The published version a source shows, and which project layer it shows: ``{kind, by, published_at}``.
+
+    Only the published dashboards (``easyui.publish.PublishedSource``) have versions; any other source (a preview,
+    nothing published) gives ``(None, None)``. The version is read again after its layer, so the two always belong
+    to the same version even while a publish switches ``current``. A version whose description cannot be read
+    gives its number and no layer (the dashboards themselves then say what is wrong)."""
+    try:
+        from easyui import publish  # noqa: PLC0415 - optional part
+    except ImportError:
+        return None, None
+    if not isinstance(source, publish.PublishedSource):
+        return None, None
+    where = source.where
+    version = publish.current_version(where)
+    for _ in range(3):
+        if version is None:
+            return None, None
+        try:
+            got = publish.current_layer(where)
+        except EasyUIError as e:
+            log.warning("the layer of the published version could not be read: %s", e.message)
+            got = None
+        again = publish.current_version(where)
+        if again == version:
+            layer = None if got is None else {k: got.get(k) for k in REV_LAYER_KEYS}
+            return version, layer
+        version = again
+    return version, None
+
+
+def _rev(st: ServerState) -> dict[str, Any]:
+    version, layer = shown_version(st.source)
+    return {"rev": st.source.rev(), "version": version, "layer": layer}
+
+
 async def api_rev(request: Request) -> Response:
+    """What the page polls: ``{rev, version, layer}``. Signed in only, and not counted as use (see
+    ``require_session``), so a tab that only polls lets the server stop when idle."""
     require_session(request)
     st = _state(request)
-    return JSONResponse({"rev": await run_in_threadpool(st.source.rev)})
+    return JSONResponse(await run_in_threadpool(_rev, st))
 
 
 def _source_styles(st: ServerState) -> Any:
@@ -1179,38 +1319,46 @@ def _public_file(request: Request, data: bytes, ctype: str, etag: str) -> Respon
     return Response(data, media_type=ctype, headers=headers)
 
 
-def _published_look(st: ServerState) -> Any:
-    """The published look the manifest and icons take their colours from; None when it cannot be read (then
-    the project's ``[ui] accent`` and easy-ui's defaults are used, as for a project with no look)."""
-    try:
-        return _source_styles(st)
-    except (EasyUIError, OSError) as e:
-        log.warning("the published look could not be read for the home-screen icons: %s",
-                    getattr(e, "message", None) or type(e).__name__)
-        return None
+def _public_config(st: ServerState) -> tuple[Any, tuple[Any, ...]]:
+    """The project's public name, title and accent (what ``/api/session`` shows before sign-in), as the config
+    the manifest and icons are made from, and as the key they are kept under. The published look is never read
+    here: its colours are not public, and reading it would touch the disk on every request."""
+    shown = st.config.public()
+    cfg = SimpleNamespace(name=shown.get("name"), title=shown.get("title"), accent=shown.get("accent"))
+    return cfg, (cfg.name, cfg.title, cfg.accent)
 
 
-def _manifest(st: ServerState) -> bytes:
-    return json.dumps(webapp.manifest(st.config, _published_look(st)), ensure_ascii=False, indent=1).encode()
+def _too_many() -> Response:
+    return Response(status_code=429, headers={"retry-after": "1", "cache-control": "no-store"})
+
+
+def _manifest(st: ServerState) -> tuple[bytes, str]:
+    cfg, key = _public_config(st)
+    return st.public.manifest(key, lambda: json.dumps(webapp.manifest(cfg, None), ensure_ascii=False,
+                                                      indent=1).encode())
 
 
 async def page_manifest(request: Request) -> Response:
-    """``/manifest.webmanifest``: the project's title and colours, never a dashboard name."""
-    data = await run_in_threadpool(_manifest, _state(request))
-    return _public_file(request, data, webapp.MANIFEST_TYPE, _etag_of(data))
+    """``/manifest.webmanifest``: the project's title and accent, never a dashboard name."""
+    st = _state(request)
+    if not st.public.allow():
+        return _too_many()
+    data, etag = _manifest(st)
+    return _public_file(request, data, webapp.MANIFEST_TYPE, etag)
 
 
 def _icon(st: ServerState, path: str) -> tuple[bytes, str]:
     size, maskable = webapp.ICONS[path]
-    look = _published_look(st)
-    colours = webapp.colours(st.config, look)
-    return st.icons.get(path, tuple(sorted(colours.items())),
-                        lambda: webapp.icon(size, maskable, st.config, look))
+    cfg, key = _public_config(st)
+    return st.icons.get(path, key, lambda: webapp.icon(size, maskable, cfg, None))
 
 
 def _icon_route(path: str) -> Route:
     async def page_icon(request: Request) -> Response:
-        data, etag = await run_in_threadpool(_icon, _state(request), path)
+        st = _state(request)
+        if not st.public.allow():
+            return _too_many()
+        data, etag = await run_in_threadpool(_icon, st, path)
         return _public_file(request, data, webapp.ICON_TYPE, etag)
 
     return Route("/" + path, page_icon, methods=["GET"])
@@ -1229,9 +1377,16 @@ def _web_fingerprint(web_dir: Path) -> tuple[tuple[str, int, int], ...]:
 
 
 def _service_worker(st: ServerState) -> tuple[bytes, str]:
+    """The worker, made again when the page folder changed; the folder is looked at again at most every
+    ``WORKER_RECHECK_SECONDS`` (a request in between gets the kept worker without reading the disk)."""
     enabled = st.settings.offline_shell
-    key = (enabled, _web_fingerprint(st.settings.web_dir) if enabled else ())
+    now = st.public.clock()
     got = st._worker
+    checked = st.public.worker_checked_at
+    if got is not None and got[0][0] == enabled and checked is not None and 0 <= now - checked < WORKER_RECHECK_SECONDS:
+        return got[1], got[2]
+    key = (enabled, _web_fingerprint(st.settings.web_dir) if enabled else ())
+    st.public.worker_checked_at = now
     if got is None or got[0] != key:
         data = webapp.service_worker(st.settings.web_dir, enabled)
         got = st._worker = (key, data, _etag_of(data))
@@ -1241,7 +1396,10 @@ def _service_worker(st: ServerState) -> tuple[bytes, str]:
 async def page_service_worker(request: Request) -> Response:
     """``/sw.js``: the offline shell (easy-ui's own page code only), or with ``offline_shell`` off a worker
     that removes itself."""
-    data, etag = await run_in_threadpool(_service_worker, _state(request))
+    st = _state(request)
+    if not st.public.allow():
+        return _too_many()
+    data, etag = await run_in_threadpool(_service_worker, st)
     return _public_file(request, data, webapp.SERVICE_WORKER_TYPE, etag)
 
 
@@ -1414,6 +1572,8 @@ def create_app(
         challenges=passkeys.Challenges(clock),
         clock=clock,
         origins=security.Origins(settings.origins, local_port=settings.local_port),
+        public=PublicFiles(monotonic),
+        app_codes=applink.PendingCodes(monotonic),
     )
 
     @contextlib.asynccontextmanager
@@ -1448,6 +1608,8 @@ def create_app(
         Route("/recovery-codes", api_recovery_codes, methods=["POST"]),
         Route("/recovery", api_recovery_login, methods=["POST"]),
         Route("/sessions/remove", api_session_remove, methods=["POST"]),
+        Route("/app/grant", api_app_grant, methods=["POST"]),
+        Route("/app/token", api_app_token, methods=["POST"]),
     ]
     routes = [
         Mount("/api", routes=api),

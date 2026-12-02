@@ -238,7 +238,9 @@ its box. That tree loads easy-ui's stylesheet and then the project's stylesheets
 the page can be reached by them. So the project's CSS never applies to:
 
 - the top bar (project name, menu, sign-out), the sign-in screen, the sign-in settings,
-- the preview badge ("Preview - not published"), which keeps easy-ui's fixed colours and font,
+- the preview badge ("Preview - not published") and the live-edit marker ("Live edit ·
+  coach-laptop · 1 Dec 09:14", shown while a live change is published; see
+  [LIVE.md](LIVE.md#what-the-page-shows)), which keep easy-ui's fixed colours and font,
 - easy-ui's pages that list problems, and its "not found" and "could not load" messages.
 
 The generated theme stylesheet (only values easy-ui checked itself) also colours the top bar and
@@ -250,7 +252,8 @@ dashboards with easy-ui's own look.
 This was checked in a browser with a hostile stylesheet that tries to hide the page, cover it
 with a fixed full-screen box, push the dashboard over the top bar and change every font: the
 badge and the sign-out button stay visible, on top and clickable, and the sign-in settings look
-exactly as without it.
+exactly as without it. A second browser test publishes such a stylesheet as a live change and
+checks that the live-edit marker stays visible, uncovered and in easy-ui's own colours.
 
 ## An app's own look
 
@@ -333,6 +336,11 @@ built-in fonts.
   dashboards show. That is the same bound dashboards already have: a mistaken or tricked author
   can change what a page shows, never what the server does or who can sign in. Every change is a
   version that can be inspected and rolled back.
+- **Live changes keep tighter rules.** A look changed on the server with a dashboards key (a live
+  change, [LIVE.md](LIVE.md)) passes every check above and may not bring a `.woff2` font or an
+  SVG picture the release does not already have, byte for byte (`live_new_font`,
+  `live_new_svg`), nor a link to a host the release does not already link to (`live_link_host`).
+  PNG, JPEG and WebP pictures may be any. While such a change is shown, the top bar names it.
 
 ## Publishing, versions, previews, copies and pictures
 
@@ -359,6 +367,10 @@ built-in fonts.
   folder or a single file (the page's policy cannot load a stylesheet from locked data); the
   command lists every file of the look the copy holds and says so.
 - `easy-ui screenshot` waits for the stylesheets and fonts before it takes the picture.
+- A live change carries the whole look with the dashboards (`theme.yaml`, `styles/`, `assets/` in
+  its layer); it is published as a version like any other, and `easy-ui live rollback` brings an
+  earlier one back. A deploy merges it with the project's own files, file by file
+  ([LIVE.md](LIVE.md#live-changes-and-deploys)).
 
 ## Commands
 

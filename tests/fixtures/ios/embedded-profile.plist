@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>AppIDName</key>
+	<string>XC org example dashboards</string>
+	<key>CreationDate</key>
+	<date>2026-12-01T09:00:00Z</date>
+	<key>ExpirationDate</key>
+	<date>2026-12-08T09:00:00Z</date>
+	<key>Name</key>
+	<string>iOS Team Provisioning Profile: org.example.dashboards</string>
+	<key>ProvisionedDevices</key>
+	<array>
+		<string>00008120-000A1B2C3D4E5F60</string>
+	</array>
+	<key>TeamIdentifier</key>
+	<array>
+		<string>ABCDE12345</string>
+	</array>
+	<key>TimeToLive</key>
+	<integer>7</integer>
+	<key>UUID</key>
+	<string>01234567-89ab-cdef-0123-456789abcdef</string>
+	<key>Version</key>
+	<integer>1</integer>
+</dict>
+</plist>

@@ -38,6 +38,7 @@ accent = "#2f6fdf"                            # optional: the project's colour
 dashboards = ["overview", "sleep"]            # optional: menu order; the first is the landing page
 refresh_after = ["fitness-garmin.sync"]       # optional, for mes: rebuild the data after these jobs
 # tables = ["days", "weekly"]                 # optional: fewer tables than the default
+# live = "immediate"                          # optional: "off" (the default) or "immediate"
 ```
 
 **The data.** Dashboards read a copy of the project's shared database,
@@ -51,6 +52,11 @@ list with some of its names, in its own order.
 in the order they were found: each app's dashboards, in the order of `apps`, then the project's
 own, by file name. A dashboard with `menu: false` is left out of the menu (it is opened by links),
 and the page opens on the first dashboard the menu lists.
+
+**Live changes.** `live` says whether the project's dashboards key may change the dashboards on
+the server without a deploy (`easy-ui live`): `"off"` (the default) refuses every such change,
+`"immediate"` shows a checked change at once. Any other value is refused
+(`config_live_value`). See [Live changes](#live-changes).
 
 Any other setting is refused with the closest correct name, or, for one that belongs elsewhere
 (`[jobs.<name>]` in an app's `app.toml`, the app list under `[project] apps`), with where it
@@ -695,6 +701,30 @@ preview (which reloads when an app's file changes), publish, export and screensh
 the composed dashboards; a published version keeps the composed files, the file and app each
 piece came from, and the project's own files.
 
+## Live changes
+
+On a server, a dashboards key can replace the project's own dashboard files (`dashboards/`,
+`sections/`, `theme.yaml`, `styles/`, `assets/`) with a *live layer*, when `[ui] live` is
+`"immediate"` ([LIVE.md](LIVE.md) has the whole of it). The live layer is a complete set of those
+files, in the same format as this page describes, composed with the apps exactly as the project's
+own files are. It passes every check of [Checking a dashboard](#checking-a-dashboard) against the
+current data, and three more: a `.woff2` font or an SVG picture must be one the release already
+has, every `https://` link goes to a host the release already links to, and the query checks of
+one change take at most 60 seconds. It cannot change `project.toml`, so it cannot add a table.
+
+Each published version records the layer it shows in its manifest:
+`"layer": {"kind": "repo" | "live", "revision", "release", "by", "published_at"}`, where `by` is
+the dashboards key's name for a live change. The page learns it from `GET /api/rev` (signed in
+only; it does not count as use):
+
+```json
+{"rev": "<changes with the data, the dashboards or their look>", "version": 23,
+ "layer": {"kind": "live", "by": "coach-laptop", "published_at": "2026-12-01T09:14:03Z"}}
+```
+
+`version` and `layer` are `null` when nothing is published and in a preview. While `layer.kind` is
+`"live"` the page's top bar shows "Live edit · coach-laptop · 1 Dec 09:14".
+
 ## Compiled form (what the browser receives)
 
 The server sends `GET /api/dashboards/{slug}` as the compiled form. It contains no SQL: only
@@ -841,3 +871,25 @@ The page uses two endpoints, both for a signed-in browser:
   `{"removed": ID, "signed_in": true}` with the settings, or `"signed_in": false` (and clears the
   cookie) when the browser removed its own session; an id that is not listed answers 404
   `unknown_session`.
+
+## The iPhone app's sign-in
+
+The "Dashboards" iPhone app ([IOS.md](IOS.md)) signs in with a one-time code that a fresh browser
+sign-in hands to it (OAuth 2.0 for native apps with PKCE S256). Two endpoints serve it; both
+follow the same-origin rule of every `POST`:
+
+- `POST /api/app/grant` with `{"challenge", "state", "client": "ios"}`, from the page at
+  `/app-sign-in` after the person taps Allow. It needs a session made at most 120 seconds ago
+  with a passkey, the password or a recovery code (403 `sign_in_again` otherwise; 400 `bad_link`
+  for a `challenge` that is not 43 base64url characters or a `state` that is not 16 to 64). It
+  answers `{"redirect": "easyui-shell://signed-in?code=<code>&state=<state>"}`, ends the session
+  that granted it and clears its cookie. The code is single use, valid 60 seconds and kept only in
+  memory, as its SHA-256.
+- `POST /api/app/token` with `{"code", "verifier"}` and no session. The code is burnt at once,
+  whatever follows. It answers the same session cookie a browser sign-in gets, and
+  `{"max_age": 2592000, "app": {"name", "title", "accent"}}` (`max_age`: the longest a session lasts,
+  in seconds); 400 `bad_code` (unknown, used or
+  expired, all the same) or 400 `bad_verifier`.
+
+The session it makes has `how` `app` and `device` `iPhone app`, at most two are kept, and it is
+view only: every route that needs a recent sign-in refuses it at any age with `sign_in_again`.

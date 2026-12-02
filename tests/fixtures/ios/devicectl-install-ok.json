@@ -1,0 +1,7 @@
+{
+  "info" : {"commandType" : "devicectl.device.install.app", "jsonVersion" : 2, "outcome" : "success"},
+  "result" : {
+    "deviceIdentifier" : "11111111-2222-3333-4444-555555555555",
+    "installedApplications" : [{"bundleID" : "org.example.dashboards", "installationURL" : "file:///private/var/containers/Bundle/Application/AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE/EasyDashboards.app/"}]
+  }
+}

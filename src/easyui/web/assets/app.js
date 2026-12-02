@@ -6,19 +6,29 @@
 //   #/d/<slug>    one dashboard; non-default control values follow as ?name=value (a page opened by a table's
 //                 link carries the values it was opened with, such as #/d/workout?activity=123)
 //   #/sign-in     sign-in settings: passkeys, the password switch, recovery codes
+//
+// The address /app-sign-in (opened by the iPhone app in its own sign-in window) is not a route: it always
+// shows the sign-in screen, then asks whether to let the app in (signin.js, renderAppGrant).
+//
+// While the published version shows a live edit (GET /api/rev: layer.kind "live"), the top bar carries a
+// marker, "Live edit · <who> · <when>", in easy-ui's own fixed colours and font. It is part of the page, not
+// of a dashboard's tree, so no project or live stylesheet can reach it; the dashboards' frame (.eui-frame)
+// keeps whatever they draw inside its own box. The sign-in screens and the sign-in settings never show it.
 
-import { h, fill, routeLink, icon } from "./dom.js";
+import { h, fill, routeLink, icon, checkedHttps } from "./dom.js";
 import { api, describe } from "./api.js";
 import { setAccent } from "./theme.js";
-import { renderSignIn } from "./signin.js";
+import { renderSignIn, renderAppGrant, renderBadAppLink, appLink, inApp } from "./signin.js";
 import { DashboardView } from "./dashboard.js";
-import { startRefresh } from "./refresh.js";
+import { startRefresh, liveLayer, markerText, versionOf } from "./refresh.js";
 import { SignInSettings } from "./settings.js";
 import { passkeysSupported } from "./passkey.js";
 import { loadLook, projectStylesheets, useLook, forgetLook, lookReady } from "./look.js";
 import { registerShell, maybeOfferInstall, whenBack } from "./pwa.js";
 
 const SLUG = /^[a-z0-9][a-z0-9-]{0,40}$/;
+// The iPhone app's sign-in window (one path level below where the dashboards are served).
+const APP_SIGN_IN = /\/app-sign-in\/?$/;
 const root = document.getElementById("app");
 
 const state = {
@@ -37,6 +47,7 @@ const state = {
   exported: null, // {made, encrypted} in a static export (easy-ui export)
   previous: null, // {slug, hash}: the dashboard shown before this one (for a back link)
   stopWaiting: null, // stops waiting for the network to come back (see tryAgain)
+  live: null, // the live edit the published version shows ({by, at}; refresh.js liveLayer), or null
 };
 
 /** The dashboards the menu lists (a dashboard with menu: false is opened by links only). */
@@ -121,13 +132,13 @@ function buildShell() {
     ? h("span", { class: "preview-badge export-badge", attrs: { title: "A copy of the dashboards as they were then; it does not change" }, text: madeText })
     : state.preview
     ? h("span", { class: "preview-badge", attrs: { title: "What you see comes from ui/dashboards/ as it is now" }, text: "Preview – not published" })
-    : h("div", { class: "top-end" }, [
-      routeLink("#/sign-in", "Sign-in", { class: "btn-quiet settings-link", attrs: { "aria-label": "Sign-in settings: passkeys, password, recovery codes" } }),
-      signOut,
-    ]);
+    : h("div", { class: "top-end" }, [settingsLink(), signOut]);
+  // Shown only while the published version is a live edit (renderMarker).
+  const marker = h("span", { class: "live-marker", hidden: true });
   const header = h("header", { class: "top" }, h("div", { class: "top-inner" }, [
     routeLink("#/", state.app.title || state.app.name || "Dashboards", { class: "brand" }),
     nav,
+    marker,
     end,
   ]));
   const skip = h("a", { class: "skip", text: "Skip to content" });
@@ -137,11 +148,49 @@ function buildShell() {
     main.focus();
   });
   fill(root, skip, header, main);
-  state.shell = { nav, main };
+  state.shell = { nav, main, marker };
+  renderMarker();
   // Once, in Safari on an iPhone or iPad: how to put the dashboards on the Home Screen.
   maybeOfferInstall(root, { before: main, exported: state.exported, preview: state.preview });
   watchNav();
   renderNav();
+}
+
+/**
+ * The Sign-in settings link of the top bar. Inside the iPhone app it opens the dashboards in Safari, where
+ * passkeys can be managed (the app's page cannot use them); Sign out stays in the app.
+ */
+function settingsLink() {
+  const label = "Sign-in settings: passkeys, password, recovery codes";
+  const url = inApp() ? checkedHttps(new URL("#/sign-in", document.baseURI).href) : null;
+  if (!url) return routeLink("#/sign-in", "Sign-in", { class: "btn-quiet settings-link", attrs: { "aria-label": label } });
+  const a = h("a", { class: "btn-quiet settings-link", attrs: { "aria-label": `${label} (opens in Safari)` } }, "Sign-in");
+  a.href = url;
+  a.target = "_blank";
+  a.rel = "noopener noreferrer";
+  return a;
+}
+
+/** The live-edit marker: shown while the published version is a live edit, except on the sign-in settings. */
+function renderMarker() {
+  const marker = state.shell && state.shell.marker;
+  if (!marker) return;
+  const text = state.exported || state.preview ? null : markerText(state.live);
+  if (!text || parseHash().name === "settings") {
+    marker.hidden = true;
+    marker.textContent = "";
+    marker.removeAttribute("title");
+    return;
+  }
+  marker.hidden = false;
+  marker.textContent = text;
+  marker.setAttribute("title", "These dashboards were changed on the server, not yet in the project's own files.");
+}
+
+/** What GET /api/rev said about the version shown: the marker follows it. */
+function showLayer(answer) {
+  state.live = liveLayer(answer);
+  renderMarker();
 }
 
 function renderNav() {
@@ -324,6 +373,7 @@ async function route() {
   if (state.slug && state.view && state.view.spec) state.previous = { slug: state.slug, hash: `#/d/${state.slug}${state.view.search()}` };
   leaveView();
   delete document.body.dataset.loaded;
+  renderMarker();
   if (r.name === "home" && state.dashboards.length) {
     // Start on the first dashboard (the app's chosen order); the list is one click away in the menu.
     const first = listed()[0] || state.dashboards[0];
@@ -502,7 +552,7 @@ async function startApp() {
   try {
     [state.dashboards, rev] = await Promise.all([
       api.dashboards(),
-      api.rev().then((r) => r.rev).catch(() => null),
+      api.rev().catch(() => null),
       loadLook(),
     ]);
   } catch (err) {
@@ -511,20 +561,56 @@ async function startApp() {
     return;
   }
   if (!Array.isArray(state.dashboards)) state.dashboards = [];
+  state.live = liveLayer(rev);
   buildShell();
   window.addEventListener("hashchange", route);
   // A static export never changes, so it has nothing to check for.
   if (!state.exported) state.stopRefresh = startRefresh({
-    rev,
+    rev: rev && typeof rev.rev === "string" ? rev.rev : null,
+    version: versionOf(rev),
     // A preview shows edits as they are saved; a published dashboard checks once a minute.
     interval: state.preview ? 1500 : 60_000,
+    // A new version (a live edit pushed, a deploy, a rollback) redraws the page; the marker follows each answer.
     onChange: onRevChange,
+    onAnswer: showLayer,
     onState: (s) => {
       state.refreshState = s;
       showStatus();
     },
   });
   route();
+}
+
+/**
+ * /app-sign-in: the iPhone app's sign-in window. The sign-in screen always comes first, even when this browser
+ * is signed in already (so a link someone sent cannot turn an existing sign-in into the app's with one tap);
+ * then Allow or Cancel. A link that is not complete shows that, and no sign-in.
+ */
+function appSignIn(notice) {
+  if (state.stopSignIn) state.stopSignIn();
+  state.stopSignIn = null;
+  const link = appLink(window.location.search);
+  if (!link || state.preview || state.exported) {
+    renderBadAppLink(root, { preview: state.preview && Boolean(link) });
+    return;
+  }
+  state.stopSignIn = renderSignIn(root, {
+    app: state.app,
+    ways: state.ways,
+    notice: notice || "Sign in to let the iPhone app show your dashboards.",
+    shell: false,
+    onSignedIn: () => {
+      if (state.stopSignIn) state.stopSignIn();
+      state.stopSignIn = renderAppGrant(root, {
+        app: state.app,
+        link,
+        onSignInAgain: async (again) => {
+          await refreshWays();
+          appSignIn(again);
+        },
+      });
+    },
+  });
 }
 
 async function boot() {
@@ -543,7 +629,8 @@ async function boot() {
   setAccent(state.app.accent);
   // The offline shell: only on the live server over https (not a shared copy, a picture or a preview).
   registerShell({ exported: state.exported, preview: state.preview });
-  if (session && session.signed_in) startApp();
+  if (APP_SIGN_IN.test(window.location.pathname)) appSignIn();
+  else if (session && session.signed_in) startApp();
   else showSignIn();
 }
 

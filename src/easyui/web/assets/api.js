@@ -121,6 +121,7 @@ export const api = {
   dashboards: () => call("GET", "dashboards"),
   dashboard: (slug) => call("GET", `dashboards/${encodeURIComponent(slug)}`),
   query: (dashboard, queries, params) => call("POST", "query", { dashboard, queries, params }),
+  // {rev, version, layer: {kind, by, published_at}}, passed through as the server sent it (refresh.js reads it).
   rev: () => call("GET", "rev"),
   styles: () => call("GET", "styles"),
   passkeyOptions: (purpose) => call("POST", "passkeys/options", { purpose }),
@@ -132,4 +133,6 @@ export const api = {
   recoveryCodes: (confirm) => call("POST", "recovery-codes", confirm ? { confirm } : {}),
   recoveryLogin: (code) => call("POST", "recovery", { code }),
   sessionRemove: (id, confirm) => call("POST", "sessions/remove", confirm ? { id, confirm } : { id }),
+  // The iPhone app's sign-in (/app-sign-in): a sign-in made just now lets the app in -> {redirect}.
+  appGrant: (challenge, state, client) => call("POST", "app/grant", { challenge, state, client }),
 };

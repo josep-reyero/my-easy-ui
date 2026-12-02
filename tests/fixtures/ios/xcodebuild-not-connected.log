@@ -1,0 +1,5 @@
+xcodebuild: error: Unable to find a destination matching the provided destination specifier:
+		{ id:00008120-000A1B2C3D4E5F60 }
+
+	Ineligible destinations for the "EasyDashboards" scheme:
+		{ platform:iOS, id:dvtdevice-DVTiPhonePlaceholder-iphoneos:placeholder, name:Any iOS Device }

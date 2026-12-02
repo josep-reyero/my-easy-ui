@@ -1,0 +1,13 @@
+Test Suite 'All tests' started at 2026-12-02 10:00:00.000.
+Test Suite 'EasyDashboardsTests.xctest' started at 2026-12-02 10:00:00.001.
+Test Suite 'PKCETests' started at 2026-12-02 10:00:00.002.
+Test Case '-[EasyDashboardsTests.PKCETests testRFC7636Vector]' started.
+Test Case '-[EasyDashboardsTests.PKCETests testRFC7636Vector]' passed (0.002 seconds).
+Test Case '-[EasyDashboardsTests.OriginRulesTests testRefusesHttp]' started.
+Test Case '-[EasyDashboardsTests.OriginRulesTests testRefusesHttp]' passed (0.001 seconds).
+Test Case '-[EasyDashboardsTests.OriginRulesTests testRefusesPort]' started.
+/tmp/example/EasyDashboardsTests/OriginRulesTests.swift:31: error: -[EasyDashboardsTests.OriginRulesTests testRefusesPort] : XCTAssertFalse failed - port 8443 was accepted
+Test Case '-[EasyDashboardsTests.OriginRulesTests testRefusesPort]' failed (0.003 seconds).
+Test Suite 'All tests' failed at 2026-12-02 10:00:01.000.
+	 Executed 3 tests, with 1 failure (0 unexpected) in 0.006 (0.010) seconds
+** TEST FAILED **

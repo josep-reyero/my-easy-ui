@@ -9,8 +9,12 @@
 // a signed-in device. A passkey
 // added in that same sign-in cannot confirm it (confirm_possible is false
 // when no other passkey exists): the page then says to sign in with it.
+//
+// The iPhone app's sign-in is view only: the server refuses every change from it. Opened in the app (or by
+// the app's session), this page lists how you sign in, changes nothing, and links to the same page in
+// Safari, where passkeys work.
 
-import { h, fill, icon, nextId } from "./dom.js";
+import { h, fill, icon, nextId, checkedHttps } from "./dom.js";
 import { api, describe, ApiError } from "./api.js";
 import { passkeysSupported, createPasskey, getPasskey, passkeyProblem } from "./passkey.js";
 import { MONTHS } from "./format.js";
@@ -42,6 +46,23 @@ export function sessionLine(s, now = new Date()) {
   if (when(s.created, now)) meta.push(`added ${when(s.created, now)}`);
   if (!s.current && when(s.seen, now)) meta.push(`last used ${when(s.seen, now)}`);
   return { name, meta: meta.join(" · ") };
+}
+
+/** This page was opened by the iPhone app (its page, or its view-only session). */
+export function viewOnly(data) {
+  if (typeof document !== "undefined" && document.documentElement.dataset.embed === "ios") return true;
+  return Boolean(data && Array.isArray(data.sessions) && data.sessions.some((s) => s && s.current && s.how === "app"));
+}
+
+/** A link that opens this page in Safari (from the iPhone app), or null where the address is not https. */
+function safariLink() {
+  const url = checkedHttps(new URL("#/sign-in", document.baseURI).href);
+  if (!url) return null;
+  const a = h("a", { class: "btn-secondary" }, "Open in Safari");
+  a.href = url;
+  a.target = "_blank";
+  a.rel = "noopener noreferrer";
+  return a;
 }
 
 function note(kind, text, hint) {
@@ -168,14 +189,22 @@ export class SignInSettings {
   render() {
     const d = this.data;
     if (!d) return;
-    const locked = d.can_change_for <= 0;
+    const appOnly = viewOnly(d);
+    const locked = appOnly || d.can_change_for <= 0;
     const parts = [
       h("header", { class: "dash-head" }, h("div", { class: "dash-heading" }, [
         h("h1", { class: "dash-title", text: "Sign-in" }),
         h("p", { class: "dash-desc", text: "How you sign in to these dashboards. Passkeys are the safest way: they use this device's fingerprint, face or PIN, and nobody can guess them." }),
       ])),
     ];
-    if (this.flash) {
+    if (appOnly) {
+      // Signing in again here would sign the app out: the change is made in Safari instead.
+      parts.push(h("div", { class: "note note-info", attrs: { role: "status" } }, [
+        h("p", { class: "note-title", text: "The iPhone app shows your dashboards, but cannot change how you sign in." }),
+        h("p", { class: "note-hint", text: "Open your dashboards in Safari to add or remove passkeys, change the password or sign out a device." }),
+        safariLink(),
+      ]));
+    } else if (this.flash) {
       const f = this.flash;
       const again = f.code === "sign_in_again"
         ? h("button", { class: "btn-secondary", type: "button", text: "Sign in again", on: { click: () => this.onSignInAgain() } })
@@ -192,13 +221,13 @@ export class SignInSettings {
         h("button", { class: "btn-secondary", type: "button", text: "Sign in again", on: { click: () => this.onSignInAgain() } }),
       ]));
     }
-    if (d.confirm_needed && !locked && !this.flash) {
+    if (d.confirm_needed && !locked && !this.flash && !appOnly) {
       parts.push(h("p", { class: "settings-p is-quiet", text: d.confirm_possible === false
         ? "This page signed in with the password or a recovery code, and the passkey you added since cannot confirm changes for this sign-in. To make more changes, sign out and sign in with that passkey."
         : "This page signed in with the password or a recovery code, so changes here, adding a passkey too, are confirmed with one of your saved passkeys first. If you have lost all of them, they are removed on the server with easy-ui passkeys remove." }));
     }
     if (this.codes) parts.push(this.codesPanel());
-    if (this.offer && !d.passkeys.length && d.passkeys_here && passkeysSupported()) parts.push(this.offerPanel());
+    if (this.offer && !appOnly && !d.passkeys.length && d.passkeys_here && passkeysSupported()) parts.push(this.offerPanel());
     parts.push(this.passkeysPanel(locked), this.passwordPanel(locked), this.recoveryPanel(locked));
     if (Array.isArray(d.sessions)) parts.push(this.sessionsPanel(locked));
     fill(this.el, h("div", { class: "settings-stack" }, parts));

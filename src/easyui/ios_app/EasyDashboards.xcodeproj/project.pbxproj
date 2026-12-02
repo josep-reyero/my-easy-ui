@@ -1,0 +1,357 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXContainerItemProxy section */
+		EDA000000000000000000012 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = EDA000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = EDA00000000000000000000A;
+			remoteInfo = EasyDashboards;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		EDA000000000000000000004 /* EasyDashboards.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = EasyDashboards.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		EDA000000000000000000005 /* EasyDashboardsTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = EasyDashboardsTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		EDA000000000000000000006 /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		EDA000000000000000000009 /* Exceptions for "EasyDashboards" folder in "EasyDashboards" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = EDA00000000000000000000A /* EasyDashboards */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		EDA000000000000000000007 /* EasyDashboards */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				EDA000000000000000000009 /* Exceptions for "EasyDashboards" folder in "EasyDashboards" target */,
+			);
+			path = EasyDashboards;
+			sourceTree = "<group>";
+		};
+		EDA000000000000000000008 /* EasyDashboardsTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = EasyDashboardsTests;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		EDA00000000000000000000D /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		EDA000000000000000000010 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		EDA000000000000000000002 = {
+			isa = PBXGroup;
+			children = (
+				EDA000000000000000000006 /* Base.xcconfig */,
+				EDA000000000000000000007 /* EasyDashboards */,
+				EDA000000000000000000008 /* EasyDashboardsTests */,
+				EDA000000000000000000003 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		EDA000000000000000000003 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				EDA000000000000000000004 /* EasyDashboards.app */,
+				EDA000000000000000000005 /* EasyDashboardsTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		EDA00000000000000000000A /* EasyDashboards */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EDA000000000000000000017 /* Build configuration list for PBXNativeTarget "EasyDashboards" */;
+			buildPhases = (
+				EDA00000000000000000000C /* Sources */,
+				EDA00000000000000000000D /* Frameworks */,
+				EDA00000000000000000000E /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				EDA000000000000000000007 /* EasyDashboards */,
+			);
+			name = EasyDashboards;
+			packageProductDependencies = (
+			);
+			productName = EasyDashboards;
+			productReference = EDA000000000000000000004 /* EasyDashboards.app */;
+			productType = "com.apple.product-type.application";
+		};
+		EDA00000000000000000000B /* EasyDashboardsTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EDA00000000000000000001A /* Build configuration list for PBXNativeTarget "EasyDashboardsTests" */;
+			buildPhases = (
+				EDA00000000000000000000F /* Sources */,
+				EDA000000000000000000010 /* Frameworks */,
+				EDA000000000000000000011 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				EDA000000000000000000013 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				EDA000000000000000000008 /* EasyDashboardsTests */,
+			);
+			name = EasyDashboardsTests;
+			packageProductDependencies = (
+			);
+			productName = EasyDashboardsTests;
+			productReference = EDA000000000000000000005 /* EasyDashboardsTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		EDA000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					EDA00000000000000000000A = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					EDA00000000000000000000B = {
+						CreatedOnToolsVersion = 16.0;
+						TestTargetID = EDA00000000000000000000A;
+					};
+				};
+			};
+			buildConfigurationList = EDA000000000000000000014 /* Build configuration list for PBXProject "EasyDashboards" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = EDA000000000000000000002;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = EDA000000000000000000003 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				EDA00000000000000000000A /* EasyDashboards */,
+				EDA00000000000000000000B /* EasyDashboardsTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		EDA00000000000000000000E /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		EDA000000000000000000011 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		EDA00000000000000000000C /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		EDA00000000000000000000F /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		EDA000000000000000000013 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = EDA00000000000000000000A /* EasyDashboards */;
+			targetProxy = EDA000000000000000000012 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		EDA000000000000000000015 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = EDA000000000000000000006 /* Base.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		EDA000000000000000000016 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = EDA000000000000000000006 /* Base.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		EDA000000000000000000018 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ENABLE_PREVIEWS = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = EasyDashboards/Info.plist;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+			};
+			name = Debug;
+		};
+		EDA000000000000000000019 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ENABLE_PREVIEWS = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = EasyDashboards/Info.plist;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+			};
+			name = Release;
+		};
+		EDA00000000000000000001B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(inherited).tests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/EasyDashboards.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/EasyDashboards";
+			};
+			name = Debug;
+		};
+		EDA00000000000000000001C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(inherited).tests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/EasyDashboards.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/EasyDashboards";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		EDA000000000000000000014 /* Build configuration list for PBXProject "EasyDashboards" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EDA000000000000000000015 /* Debug */,
+				EDA000000000000000000016 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		EDA000000000000000000017 /* Build configuration list for PBXNativeTarget "EasyDashboards" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EDA000000000000000000018 /* Debug */,
+				EDA000000000000000000019 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		EDA00000000000000000001A /* Build configuration list for PBXNativeTarget "EasyDashboardsTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EDA00000000000000000001B /* Debug */,
+				EDA00000000000000000001C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = EDA000000000000000000001 /* Project object */;
+}

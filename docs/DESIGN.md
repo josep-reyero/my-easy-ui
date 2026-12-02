@@ -135,6 +135,33 @@ and the page says to sign in with it instead. Before any password is set, the pa
 it says that nobody can sign in yet, and that the owner sets the password by typing
 `easy-ui set-password` in a terminal on the computer that runs the dashboards.
 
+**Live edit.** While the version shown comes from a live change made on the server (see
+[LIVE.md](LIVE.md)), the top bar carries a small pill at its end, just before Sign-in and Sign out (or the
+preview badge): "Live edit · coach-laptop · 1 Dec 09:14", the key that made it and when it was published
+(with the year when it is not this year). It is dark amber text on pale cream with an amber edge
+(light amber on dark brown in dark mode), in the system sans at a fixed size, cut with an
+ellipsis on a narrow phone. Its colours and font are written as they are, never taken from the
+accent, the theme or a custom property, so it looks the same on every project and no stylesheet
+can restyle, hide or cover it. When the page sees another version it redraws and the pill
+follows; nothing pops up and nothing makes a sound. The project's own dashboards show no pill,
+and the sign-in screen and the sign-in settings never show it.
+
+**In the iPhone app.** The "Dashboards" app ([IOS.md](IOS.md)) shows the same page, full screen.
+Its own screens are plain system screens: the project list (or straight into the only project),
+"Dashboards is locked" with Unlock after 5 minutes away, a plain cover in the app switcher, the
+not-connected screen with Try again, and "Sign in to My fitness" with Sign in. Inside the app the
+page's sign-in screen is the project's title, "Sign in to see your dashboards." and one Sign in
+button, with the quiet line "The app opens a sign-in window where your passkey or password
+works."; Sign-in in the header opens the dashboards in Safari (screen readers hear "opens in
+Safari"), and the sign-in settings say "The iPhone app shows your dashboards, but cannot change
+how you sign in." with the way to Safari. The app's sign-in window (`/app-sign-in`) is the
+ordinary sign-in screen, always, then "Let the iPhone app in?": "Let the iPhone app show *My
+fitness* on this phone? It stays signed in for up to 30 days, and you can remove it any time
+under Sign-in.", with Allow as the main button and Cancel beside it. After Allow it says "Going
+back to the app…" and offers "Back to the app" in case the phone waits for a tap; Cancel says
+"Nothing was shared". A link that is not whole says "This link is not complete." and "Start
+again from the app." and offers no sign-in.
+
 **Behind a proxy.** The page is opened from other devices through a proxy on the same computer,
 such as `tailscale serve --bg --https=443 unix:/run/mes/<project>-web.sock`. A proxy that forwards
 to a local (unix) socket names the socket in `Host` (`localhost`) and the address the browser used

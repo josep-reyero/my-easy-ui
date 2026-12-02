@@ -1,0 +1,12 @@
+{
+  "error" : {
+    "code" : 10002,
+    "domain" : "com.apple.dt.CoreDeviceError",
+    "userInfo" : {
+      "NSLocalizedDescription" : {"string" : "The application could not be launched."},
+      "NSUnderlyingError" : {"error" : {"code" : 1, "domain" : "FBSOpenApplicationErrorDomain",
+        "userInfo" : {"NSLocalizedFailureReason" : {"string" : "Unable to launch org.example.dashboards because it has an invalid code signature, inadequate entitlements or its profile has not been explicitly trusted by the user."}}}}
+    }
+  },
+  "info" : {"commandType" : "devicectl.device.process.launch", "jsonVersion" : 2, "outcome" : "failed"}
+}

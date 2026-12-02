@@ -1,0 +1,4 @@
+IPHONEOS_DEPLOYMENT_TARGET = 17.0
+SWIFT_VERSION = 6
+CODE_SIGN_STYLE = Automatic
+#include? "Local.xcconfig"
